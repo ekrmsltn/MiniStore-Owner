@@ -27,18 +27,19 @@ Configuration and defaults are listed in [Configuration](configuration.md); data
 
 Use `/help` in the bot to see commands available to your account.
 
-| Command                              | Use                                                                                                      |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `/inbox [page]`                      | List active tickets, 20 per page, oldest first.                                                          |
-| `/open <id>`                         | View a ticket's recent messages, status, assignee, and staff activity.                                   |
-| `/claim <id>`                        | Claim an unassigned ticket. You can also use its **Claim ticket** button.                                |
-| `/reply <id> <message>`              | Send a reply to the requester through the bot. Only the current assignee can reply.                      |
-| `/handover <id> <staff_telegram_id>` | Transfer an active ticket to another configured staff member. The current assignee or owner can do this. |
-| `/resolve <id>`                      | Resolve a ticket assigned to you.                                                                        |
+| Command                                       | Use                                                                                                      |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `/inbox [page]`                               | List active tickets, 20 per page, oldest first.                                                          |
+| `/open <id>`                                  | View a ticket's recent messages, status, assignee, and staff activity.                                   |
+| `/claim <id>`                                 | Claim an unassigned ticket. You can also use its **Claim ticket** button.                                |
+| `/reply <id> <message>`                       | Send a reply to the requester through the bot. Only the current assignee can reply.                      |
+| `/replyto <ticket_id> <message_id> <message>` | Reply to a requester message shown by `/open`; only the current assignee can reply.                      |
+| `/handover <id> <staff_telegram_id>`          | Transfer an active ticket to another configured staff member. The current assignee or owner can do this. |
+| `/resolve <id>`                               | Resolve a ticket assigned to you.                                                                        |
 
 An unclaimed ticket notifies all configured staff. The first successful claim assigns it to one person; new requester messages then notify only that assignee. A requester can keep adding messages to the active ticket. Resolving it closes that ticket; the requester's next message creates a new ticket. Assignment reflects who is responsible for the ticket, not whether someone is online in Telegram.
 
-Replies are sent as new bot messages. Do not ask staff to forward messages from personal accounts. Stale claim buttons cannot take a ticket away from its current assignee.
+`/open <id>` labels each recent message with its database message ID. Use that ID with `/replyto <ticket_id> <message_id> <message>` to have the bot reply directly to that requester message in Telegram. Use `/reply <id> <message>` for a general reply. Only requester messages in the same ticket can be targeted; older messages that lack a Telegram message reference can still be answered with `/reply`. Do not ask staff to forward messages from personal accounts. Stale claim buttons cannot take a ticket away from its current assignee.
 
 ## 4. Owner-only moderation
 

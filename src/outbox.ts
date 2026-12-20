@@ -57,10 +57,23 @@ export async function runOutbox(
           reply_markup: keyboard,
         });
       } else {
-        await bot.api.sendMessage(
-          item.recipient_telegram_id,
-          `Support:\n\n${item.body}`,
-        );
+        if (item.reply_to_message_id) {
+          await bot.api.sendMessage(
+            item.recipient_telegram_id,
+            `Support:\n\n${item.body}`,
+            {
+              reply_parameters: {
+                message_id: Number(item.reply_to_message_id),
+                allow_sending_without_reply: true,
+              },
+            },
+          );
+        } else {
+          await bot.api.sendMessage(
+            item.recipient_telegram_id,
+            `Support:\n\n${item.body}`,
+          );
+        }
       }
       await tickets.markOutboxDelivered(item);
     } catch (error) {

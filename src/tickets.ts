@@ -25,6 +25,7 @@ interface MessageRow {
   sender_telegram_id: string;
   sender_role: "requester" | "staff";
   body: string;
+  telegram_message_id: string | null;
   created_at: Date;
 }
 
@@ -57,6 +58,7 @@ export interface OutboxItem {
   recipient_telegram_id: string;
   kind: "staff_notification" | "requester_reply";
   body: string;
+  reply_to_message_id: string | null;
   attempts: number;
 }
 
@@ -76,7 +78,14 @@ export type ClaimResult =
 
 export type ReplyResult =
   | { result: "queued" | "duplicate" }
-  | { result: "not_found" | "resolved" | "not_assigned" };
+  | {
+      result:
+        | "not_found"
+        | "resolved"
+        | "not_assigned"
+        | "message_not_found"
+        | "message_unavailable";
+    };
 
 export type ResolveResult =
   | { result: "resolved" | "already_resolved" }
@@ -99,6 +108,7 @@ export class TicketService {
   async addRequesterMessage(input: {
     requesterId: string;
     updateId: string;
+    telegramMessageId: string;
     body: string;
     staffIds: readonly string[];
     rateLimit?: { maxMessages: number; windowSeconds: number };
@@ -173,11 +183,18 @@ export class TicketService {
 
       const message = await client.query<{ id: string }>(
         `INSERT INTO owner_support.messages
-           (ticket_id, sender_telegram_id, sender_role, body, telegram_update_id)
-         VALUES ($1, $2, 'requester', $3, $4)
+           (ticket_id, sender_telegram_id, sender_role, body,
+            telegram_update_id, telegram_message_id)
+         VALUES ($1, $2, 'requester', $3, $4, $5)
          ON CONFLICT (telegram_update_id) DO NOTHING
          RETURNING id`,
-        [ticket.id, input.requesterId, input.body, input.updateId],
+        [
+          ticket.id,
+          input.requesterId,
+          input.body,
+          input.updateId,
+          input.telegramMessageId,
+        ],
       );
       if (!message.rows[0]) {
         const repeated = await client.query<{ ticket_id: string }>(
@@ -455,6 +472,7 @@ export class TicketService {
     staffId: string;
     updateId: string;
     body: string;
+    targetMessageId?: string;
   }): Promise<ReplyResult> {
     if (!input.body.trim() || input.body.length > MAX_REPLY_LENGTH) {
       throw new RangeError("Staff reply is empty or too long");
@@ -481,6 +499,22 @@ export class TicketService {
         return { result: "not_assigned" };
       }
 
+      let replyToTelegramMessageId: string | null = null;
+      if (input.targetMessageId) {
+        const target = await client.query<{
+          telegram_message_id: string | null;
+        }>(
+          `SELECT telegram_message_id FROM owner_support.messages
+           WHERE id = $1 AND ticket_id = $2 AND sender_role = 'requester'`,
+          [input.targetMessageId, ticket.id],
+        );
+        if (!target.rows[0]) return { result: "message_not_found" };
+        if (!target.rows[0].telegram_message_id) {
+          return { result: "message_unavailable" };
+        }
+        replyToTelegramMessageId = target.rows[0].telegram_message_id;
+      }
+
       const inserted = await client.query<{ id: string }>(
         `INSERT INTO owner_support.messages
            (ticket_id, sender_telegram_id, sender_role, body, telegram_update_id)
@@ -494,14 +528,16 @@ export class TicketService {
 
       await client.query(
         `INSERT INTO owner_support.outbox
-           (dedupe_key, ticket_id, recipient_telegram_id, kind, body)
-         VALUES ($1, $2, $3, 'requester_reply', $4)
+           (dedupe_key, ticket_id, recipient_telegram_id, kind, body,
+            reply_to_message_id)
+         VALUES ($1, $2, $3, 'requester_reply', $4, $5)
          ON CONFLICT (dedupe_key) DO NOTHING`,
         [
           `reply:${message.id}`,
           ticket.id,
           ticket.requester_telegram_id,
           input.body,
+          replyToTelegramMessageId,
         ],
       );
       await client.query(
@@ -592,10 +628,11 @@ export class TicketService {
     if (!ticket) return null;
     const messageResult = await this.pool.query<MessageRow>(
       `SELECT recent.id, recent.ticket_id, recent.sender_telegram_id,
-              recent.sender_role, recent.body, recent.created_at
+              recent.sender_role, recent.body, recent.telegram_message_id,
+              recent.created_at
        FROM (
          SELECT id, ticket_id, sender_telegram_id, sender_role, body,
-                telegram_update_id, created_at
+                telegram_message_id, telegram_update_id, created_at
          FROM owner_support.messages
          WHERE ticket_id = $1
          ORDER BY telegram_update_id DESC NULLS LAST, created_at DESC, id DESC
@@ -644,7 +681,8 @@ export class TicketService {
        FROM next_item
        WHERE item.id = next_item.id
        RETURNING item.id, item.ticket_id, item.recipient_telegram_id,
-                 item.kind, item.body, item.attempts, item.lease_token`,
+                 item.kind, item.body, item.reply_to_message_id,
+                 item.attempts, item.lease_token`,
       [leaseToken, DURABLE_QUEUE_RETENTION_DAYS],
     );
     return result.rows[0] ?? null;

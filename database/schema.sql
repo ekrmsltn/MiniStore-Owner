@@ -26,8 +26,12 @@ CREATE TABLE IF NOT EXISTS owner_support.messages (
   sender_role text NOT NULL CHECK (sender_role IN ('requester', 'staff')),
   body text NOT NULL CHECK (length(body) > 0),
   telegram_update_id bigint UNIQUE,
+  telegram_message_id bigint,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE owner_support.messages
+  ADD COLUMN IF NOT EXISTS telegram_message_id bigint;
 
 CREATE INDEX IF NOT EXISTS messages_ticket_order
   ON owner_support.messages (ticket_id, created_at, id);
@@ -67,6 +71,7 @@ CREATE TABLE IF NOT EXISTS owner_support.outbox (
   recipient_telegram_id bigint NOT NULL,
   kind text NOT NULL CHECK (kind IN ('staff_notification', 'requester_reply')),
   body text,
+  reply_to_message_id bigint,
   attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   available_at timestamptz NOT NULL DEFAULT now(),
   lease_expires_at timestamptz,
@@ -76,6 +81,9 @@ CREATE TABLE IF NOT EXISTS owner_support.outbox (
   last_error text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE owner_support.outbox
+  ADD COLUMN IF NOT EXISTS reply_to_message_id bigint;
 
 CREATE INDEX IF NOT EXISTS outbox_ready
   ON owner_support.outbox (available_at, id)

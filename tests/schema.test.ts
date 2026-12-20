@@ -12,6 +12,12 @@ describe("database schema snapshot", () => {
     expect(schema).toContain("CREATE SCHEMA IF NOT EXISTS owner_support");
     expect(schema).toMatch(/CREATE TABLE IF NOT EXISTS owner_support\./);
     expect(schema).toMatch(/CREATE INDEX IF NOT EXISTS/);
+    expect(schema).toContain(
+      "ADD COLUMN IF NOT EXISTS telegram_message_id bigint",
+    );
+    expect(schema).toContain(
+      "ADD COLUMN IF NOT EXISTS reply_to_message_id bigint",
+    );
     expect(schema).toContain("VALUES (1)");
     expect(schema).not.toMatch(/\bDROP\s+TABLE\b/i);
     expect(schema).not.toMatch(/^\s*(BEGIN|COMMIT);?\s*$/im);

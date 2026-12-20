@@ -40,11 +40,12 @@ Docker is an optional deployment path; local Node development above is unchanged
 - `/claim <id>` or the **Claim ticket** button — atomically assign an unclaimed ticket to you.
 - `/handover <id> <staff_telegram_id>` — transfer an active ticket; only its assignee or owner can do this.
 - `/reply <id> <message>` — queue a requester-facing reply; only the assigned supporter can do this.
+- `/replyto <ticket_id> <message_id> <message>` — reply directly to a specific requester message listed by `/open`.
 - `/resolve <id>` — resolve a ticket assigned to you.
 
 The first request opens a ticket. Further requester messages attach to that active ticket and notify its assignee, or all configured staff if it is unclaimed. A resolved ticket is not silently reopened; the requester's next message creates a new ticket. Staff availability is represented by assignment and response state, not Telegram online presence. The current assignee or owner can use `/handover <id> <staff_telegram_id>` to transfer an active ticket; the target must be configured staff. Only the owner can `/block` or `/unblock` a requester.
 
-`/inbox` lists active tickets and their assignment/status; `/open <id>` shows recent messages and staff activity. Staff review the conversation and write their own replies using `/reply`.
+`/inbox` lists active tickets and their assignment/status; `/open <id>` shows recent messages with message IDs and staff activity. Use `/replyto <ticket_id> <message_id> <message>` to reply directly to a requester message, or `/reply <id> <message>` for a general reply. Only the current assignee may send replies.
 
 ## Reliability and privacy
 

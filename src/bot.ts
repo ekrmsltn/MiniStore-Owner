@@ -7,13 +7,14 @@ import {
   MAX_REQUEST_LENGTH,
   parseInboxPage,
   parseReply,
+  parseReplyTo,
   parseTicketId,
   parseTelegramUserId,
 } from "./domain.js";
 import type { QueueItem, TicketDetails, TicketService } from "./tickets.js";
 
 const STAFF_HELP =
-  "Support commands:\n/inbox [page] — list active tickets\n/open <id> — view messages and activity\n/claim <id> — claim an unassigned ticket\n/handover <id> <staff_telegram_id> — transfer a ticket to another supporter\n/reply <id> <message> — send a requester-facing reply\n/resolve <id> — resolve your assigned ticket";
+  "Support commands:\n/inbox [page] — list active tickets\n/open <id> — view messages and activity\n/claim <id> — claim an unassigned ticket\n/handover <id> <staff_telegram_id> — transfer a ticket to another supporter\n/reply <id> <message> — send a requester-facing reply\n/replyto <ticket_id> <message_id> <message> — reply to a specific requester message\n/resolve <id> — resolve your assigned ticket";
 const REQUESTER_HELP =
   "Send us a message and our support team will reply here. Please don't include passwords or payment details.";
 
@@ -81,7 +82,7 @@ function formatTicket(details: TicketDetails): string {
       message.body.length > 500
         ? `${message.body.slice(0, 500)}…`
         : message.body;
-    return `${sender}: ${body}`;
+    return `Message #${message.id} — ${sender}: ${body}`;
   });
   let output = header;
   if (details.events.length > 0) {
@@ -196,12 +197,45 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
       updateId: ctx.update.update_id.toString(),
       body: reply.body,
     });
+    const response =
+      {
+        queued: `Your reply for ticket #${reply.ticketId} is queued for delivery.`,
+        duplicate: "This Telegram update was already processed.",
+        not_found: `Ticket #${reply.ticketId} was not found.`,
+        resolved: `Ticket #${reply.ticketId} is already resolved.`,
+        not_assigned: `Only the current assignee can reply to ticket #${reply.ticketId}. Claim it first if it is unassigned.`,
+        message_not_found: "The selected message was not found in this ticket.",
+        message_unavailable:
+          "The selected message cannot be quoted in Telegram.",
+      }[result.result] ?? "Unable to queue this reply.";
+    await ctx.reply(response);
+  });
+
+  bot.command("replyto", async (ctx) => {
+    const staffId = await staffIdOrReply(ctx, config);
+    if (!staffId) return;
+    const reply = parseReplyTo(commandArguments(ctx));
+    if (!reply) {
+      await ctx.reply(
+        `Usage: /replyto <ticket_id> <message_id> <message> (message limit ${MAX_REPLY_LENGTH} characters)`,
+      );
+      return;
+    }
+    const result = await tickets.reply({
+      ticketId: reply.ticketId,
+      staffId,
+      updateId: ctx.update.update_id.toString(),
+      body: reply.body,
+      targetMessageId: reply.messageId,
+    });
     const response = {
-      queued: `Your reply for ticket #${reply.ticketId} is queued for delivery.`,
+      queued: `Your reply to message #${reply.messageId} in ticket #${reply.ticketId} is queued for delivery.`,
       duplicate: "This Telegram update was already processed.",
       not_found: `Ticket #${reply.ticketId} was not found.`,
       resolved: `Ticket #${reply.ticketId} is already resolved.`,
       not_assigned: `Only the current assignee can reply to ticket #${reply.ticketId}. Claim it first if it is unassigned.`,
+      message_not_found: `Message #${reply.messageId} was not found in ticket #${reply.ticketId}.`,
+      message_unavailable: `Message #${reply.messageId} cannot be quoted. Use /reply ${reply.ticketId} to send a regular reply.`,
     }[result.result];
     await ctx.reply(response);
   });
@@ -351,6 +385,7 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
     const result = await tickets.addRequesterMessage({
       requesterId: userId,
       updateId: ctx.update.update_id.toString(),
+      telegramMessageId: ctx.message.message_id.toString(),
       body,
       staffIds: config.staffIds,
       rateLimit: {

@@ -23,6 +23,7 @@ describe("ticket service input and inbox queries", () => {
       tickets.addRequesterMessage({
         requesterId: "100",
         updateId: "1",
+        telegramMessageId: "1",
         body: "   ",
         staffIds: ["200"],
       }),
@@ -31,6 +32,7 @@ describe("ticket service input and inbox queries", () => {
       tickets.addRequesterMessage({
         requesterId: "100",
         updateId: "2",
+        telegramMessageId: "2",
         body: "x".repeat(3001),
         staffIds: ["200"],
       }),
@@ -61,8 +63,133 @@ describe("ticket service input and inbox queries", () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it("saves requester messages and queues staff notifications transactionally", async () => {
+  it("queues a reply linked only to the selected requester message", async () => {
+    const calls: { statement: string; values?: unknown[] }[] = [];
+    const query = vi.fn(async (statement: string, values?: unknown[]) => {
+      calls.push({ statement, values });
+      if (statement.includes("SELECT ticket_id FROM owner_support.messages")) {
+        return { rows: [] };
+      }
+      if (
+        statement.includes(
+          "FROM owner_support.tickets WHERE id = $1 FOR UPDATE",
+        )
+      ) {
+        return {
+          rows: [
+            {
+              id: "9",
+              requester_telegram_id: "100",
+              status: "claimed",
+              assignee_telegram_id: "200",
+              created_at: new Date(),
+              updated_at: new Date(),
+            },
+          ],
+        };
+      }
+      if (
+        statement.includes(
+          "SELECT telegram_message_id FROM owner_support.messages",
+        )
+      ) {
+        return { rows: [{ telegram_message_id: "71" }] };
+      }
+      if (statement.includes("INSERT INTO owner_support.messages")) {
+        return { rows: [{ id: "89" }] };
+      }
+      return { rows: [] };
+    });
+    const tickets = new TicketService({
+      connect: vi.fn().mockResolvedValue({ query, release: vi.fn() }),
+    } as unknown as Pool);
+
+    await expect(
+      tickets.reply({
+        ticketId: "9",
+        staffId: "200",
+        updateId: "501",
+        targetMessageId: "77",
+        body: "This answers that question.",
+      }),
+    ).resolves.toEqual({ result: "queued" });
+
+    const targetLookup = calls.find(({ statement }) =>
+      statement.includes(
+        "SELECT telegram_message_id FROM owner_support.messages",
+      ),
+    );
+    expect(targetLookup?.statement).toContain(
+      "id = $1 AND ticket_id = $2 AND sender_role = 'requester'",
+    );
+    expect(targetLookup?.values).toEqual(["77", "9"]);
+    const outboxInsert = calls.find(({ statement }) =>
+      statement.includes("INSERT INTO owner_support.outbox"),
+    );
+    expect(outboxInsert?.statement).toContain("reply_to_message_id");
+    expect(outboxInsert?.values).toEqual([
+      "reply:89",
+      "9",
+      "100",
+      "This answers that question.",
+      "71",
+    ]);
+  });
+
+  it("rejects a reply target that is not a requester message in that ticket", async () => {
     const query = vi.fn(async (statement: string) => {
+      if (statement.includes("SELECT ticket_id FROM owner_support.messages")) {
+        return { rows: [] };
+      }
+      if (
+        statement.includes(
+          "FROM owner_support.tickets WHERE id = $1 FOR UPDATE",
+        )
+      ) {
+        return {
+          rows: [
+            {
+              id: "9",
+              requester_telegram_id: "100",
+              status: "claimed",
+              assignee_telegram_id: "200",
+              created_at: new Date(),
+              updated_at: new Date(),
+            },
+          ],
+        };
+      }
+      if (
+        statement.includes(
+          "SELECT telegram_message_id FROM owner_support.messages",
+        )
+      ) {
+        return { rows: [] };
+      }
+      return { rows: [] };
+    });
+    const tickets = new TicketService({
+      connect: vi.fn().mockResolvedValue({ query, release: vi.fn() }),
+    } as unknown as Pool);
+
+    await expect(
+      tickets.reply({
+        ticketId: "9",
+        staffId: "200",
+        updateId: "502",
+        targetMessageId: "77",
+        body: "A reply",
+      }),
+    ).resolves.toEqual({ result: "message_not_found" });
+    expect(
+      query.mock.calls.some(([statement]) =>
+        statement.includes("INSERT INTO owner_support.outbox"),
+      ),
+    ).toBe(false);
+  });
+
+  it("saves requester messages and queues staff notifications transactionally", async () => {
+    const query = vi.fn(async (statement: string, _values?: unknown[]) => {
       if (statement.includes("SELECT ticket_id FROM owner_support.messages")) {
         return { rows: [] };
       }
@@ -96,6 +223,7 @@ describe("ticket service input and inbox queries", () => {
     await tickets.addRequesterMessage({
       requesterId: "100",
       updateId: "500",
+      telegramMessageId: "50",
       body: "I need help signing in.",
       staffIds: ["200"],
     });
@@ -105,6 +233,17 @@ describe("ticket service input and inbox queries", () => {
         statement.includes("INSERT INTO owner_support.outbox"),
       ),
     ).toBe(true);
+    const messageInsert = query.mock.calls.find(([statement]) =>
+      statement.includes("INSERT INTO owner_support.messages"),
+    );
+    expect(messageInsert?.[0]).toContain("telegram_message_id");
+    expect(messageInsert?.[1]).toEqual([
+      "9",
+      "100",
+      "I need help signing in.",
+      "500",
+      "50",
+    ]);
     expect(
       query.mock.calls.some(([statement]) =>
         /ai_jobs|ai_drafts/i.test(statement),
@@ -135,6 +274,7 @@ describe("ticket service input and inbox queries", () => {
       const result = await tickets.addRequesterMessage({
         requesterId: "100",
         updateId: "501",
+        telegramMessageId: "51",
         body: "A support request",
         staffIds: ["200"],
         rateLimit: { maxMessages: 5, windowSeconds: 300 },
@@ -456,6 +596,7 @@ describe("ticket service input and inbox queries", () => {
               sender_telegram_id: "400",
               sender_role: "requester",
               body: "first",
+              telegram_message_id: "101",
               created_at: new Date(),
             },
             {
@@ -464,6 +605,7 @@ describe("ticket service input and inbox queries", () => {
               sender_telegram_id: "400",
               sender_role: "requester",
               body: "second",
+              telegram_message_id: "102",
               created_at: new Date(),
             },
           ],
@@ -479,6 +621,9 @@ describe("ticket service input and inbox queries", () => {
       "first",
       "second",
     ]);
+    expect(
+      details?.messages.map((message) => message.telegram_message_id),
+    ).toEqual(["101", "102"]);
     expect(queries[1]).toContain(
       "ORDER BY recent.telegram_update_id ASC NULLS FIRST",
     );

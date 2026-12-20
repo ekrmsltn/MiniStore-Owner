@@ -4,6 +4,7 @@ import {
   isStaff,
   parseInboxPage,
   parseReply,
+  parseReplyTo,
   parseTicketId,
   parseTelegramUserId,
   retryDelayMs,
@@ -45,6 +46,17 @@ describe("support bot domain helpers", () => {
     });
     expect(parseReply("42   ")).toBeNull();
     expect(parseReply(`42 ${"x".repeat(3501)}`)).toBeNull();
+  });
+
+  it("parses replies addressed to a specific ticket message", () => {
+    expect(parseReplyTo("42 55 Please check this.\nThank you.")).toEqual({
+      ticketId: "42",
+      messageId: "55",
+      body: "Please check this.\nThank you.",
+    });
+    expect(parseReplyTo("42 0 Answer")).toBeNull();
+    expect(parseReplyTo("42 55   ")).toBeNull();
+    expect(parseReplyTo(`42 55 ${"x".repeat(3501)}`)).toBeNull();
   });
 
   it("uses capped exponential retry delays", () => {

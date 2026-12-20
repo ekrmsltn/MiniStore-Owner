@@ -10,6 +10,7 @@ const outboxItem: OutboxItem = {
   recipient_telegram_id: "100",
   kind: "requester_reply",
   body: "We can help with that.",
+  reply_to_message_id: null,
   attempts: 1,
 };
 
@@ -32,6 +33,32 @@ describe("delivery outbox worker", () => {
     );
     expect(tickets.markOutboxDelivered).toHaveBeenCalledWith(outboxItem);
     expect(tickets.retryOutbox).not.toHaveBeenCalled();
+  });
+
+  it("delivers a targeted reply as a Telegram reply to the requester message", async () => {
+    const controller = new AbortController();
+    const targetedItem = { ...outboxItem, reply_to_message_id: "44" };
+    const tickets = {
+      claimOutboxItem: vi.fn().mockResolvedValue(targetedItem),
+      markOutboxDelivered: vi.fn(async () => controller.abort()),
+      retryOutbox: vi.fn(),
+    } as unknown as TicketService;
+    const sendMessage = vi.fn().mockResolvedValue({});
+    const bot = { api: { sendMessage } } as unknown as Bot;
+
+    await runOutbox(bot, tickets, controller.signal);
+
+    expect(sendMessage).toHaveBeenCalledWith(
+      "100",
+      "Support:\n\nWe can help with that.",
+      {
+        reply_parameters: {
+          message_id: 44,
+          allow_sending_without_reply: true,
+        },
+      },
+    );
+    expect(tickets.markOutboxDelivered).toHaveBeenCalledWith(targetedItem);
   });
 
   it("records failed Telegram sends for retry instead of losing the delivery", async () => {

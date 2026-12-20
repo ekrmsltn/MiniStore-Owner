@@ -54,6 +54,21 @@ export function parseReply(
   return { ticketId, body };
 }
 
+export function parseReplyTo(
+  input: string,
+): { ticketId: string; messageId: string; body: string } | null {
+  const match = input.trim().match(/^(\S+)\s+(\S+)\s+([\s\S]+)$/);
+  if (!match?.[1] || !match[2] || !match[3]) return null;
+
+  const ticketId = parseTicketId(match[1]);
+  const messageId = parseTicketId(match[2]);
+  const body = match[3].trim();
+  if (!ticketId || !messageId || !body || body.length > MAX_REPLY_LENGTH) {
+    return null;
+  }
+  return { ticketId, messageId, body };
+}
+
 export function retryDelayMs(attempt: number): number {
   const safeAttempt = Math.max(1, Math.min(Math.floor(attempt), 20));
   return Math.min(5_000 * 2 ** (safeAttempt - 1), 60 * 60 * 1000);
