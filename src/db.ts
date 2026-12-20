@@ -53,55 +53,6 @@ export async function inTransaction<T>(
   }
 }
 
-export async function assertDatabaseRoleSafe(pool: Pool): Promise<void> {
-  const role = await pool.query<{ unsafe: boolean }>(`
-    SELECT (
-      runtime.rolsuper
-      OR runtime.rolcreaterole
-      OR runtime.rolcreatedb
-      OR runtime.rolbypassrls
-      OR EXISTS (
-        SELECT 1
-        FROM pg_namespace AS other_schema
-        WHERE other_schema.nspname NOT IN
-          ('owner_support', 'pg_catalog', 'information_schema')
-          AND has_schema_privilege(runtime.rolname, other_schema.oid, 'CREATE')
-      )
-      OR EXISTS (
-        SELECT 1
-        FROM pg_class AS relation
-        JOIN pg_namespace AS object_schema
-          ON object_schema.oid = relation.relnamespace
-        WHERE object_schema.nspname NOT IN
-          ('owner_support', 'pg_catalog', 'information_schema')
-          AND (
-            (relation.relkind IN ('r', 'p', 'v', 'm', 'f') AND (
-              has_table_privilege(runtime.rolname, relation.oid, 'SELECT')
-              OR has_table_privilege(runtime.rolname, relation.oid, 'INSERT')
-              OR has_table_privilege(runtime.rolname, relation.oid, 'UPDATE')
-              OR has_table_privilege(runtime.rolname, relation.oid, 'DELETE')
-              OR has_table_privilege(runtime.rolname, relation.oid, 'TRUNCATE')
-              OR has_table_privilege(runtime.rolname, relation.oid, 'REFERENCES')
-              OR has_table_privilege(runtime.rolname, relation.oid, 'TRIGGER')
-            ))
-            OR (relation.relkind = 'S' AND (
-              has_sequence_privilege(runtime.rolname, relation.oid, 'USAGE')
-              OR has_sequence_privilege(runtime.rolname, relation.oid, 'SELECT')
-              OR has_sequence_privilege(runtime.rolname, relation.oid, 'UPDATE')
-            ))
-          )
-      )
-    ) AS unsafe
-    FROM pg_roles AS runtime
-    WHERE runtime.rolname = current_user
-  `);
-  if (role.rows[0]?.unsafe) {
-    throw new Error(
-      "Database role must be non-privileged and must not access unrelated application schemas",
-    );
-  }
-}
-
 async function assertRequiredSchema(pool: Pool): Promise<void> {
   await pool.query("SELECT id FROM owner_support.tickets LIMIT 0");
   await pool.query(
@@ -166,7 +117,6 @@ async function assertSchemaContentsReady(pool: Pool): Promise<void> {
 }
 
 export async function assertSchemaReady(pool: Pool): Promise<void> {
-  await assertDatabaseRoleSafe(pool);
   await assertSchemaContentsReady(pool);
 }
 
@@ -174,7 +124,6 @@ export async function initializeSchema(
   pool: Pool,
   schema: string,
 ): Promise<void> {
-  await assertDatabaseRoleSafe(pool);
   const client = await pool.connect();
   try {
     await client.query("BEGIN");

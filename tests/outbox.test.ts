@@ -28,7 +28,7 @@ describe("delivery outbox worker", () => {
 
     expect(sendMessage).toHaveBeenCalledWith(
       "100",
-      "Support reply for ticket #8:\n\nWe can help with that.",
+      "Support:\n\nWe can help with that.",
     );
     expect(tickets.markOutboxDelivered).toHaveBeenCalledWith(outboxItem);
     expect(tickets.retryOutbox).not.toHaveBeenCalled();

@@ -27,7 +27,7 @@ The same PostgreSQL instance may host both MiniStore and MiniStore-Owner, but ke
 
 ## Database permissions
 
-Use one dedicated, non-superuser role for `DATABASE_URL`. It must own the `owner_support` schema and its objects, and it needs the database-level `CREATE` privilege to create the schema on first startup. Do not use a superuser, the MiniStore runtime credential, or a role with access to MiniStore's schema/tables. Startup rejects superusers, role/database creators, RLS-bypass roles, and roles with access to unrelated application schemas. Audit inherited memberships and `PUBLIC` grants as well; the role still needs only the privileges required for the support schema and schema creation.
+The app does not reject database roles based on superuser, role-creation, RLS-bypass, or cross-schema privileges. Any account can be used if PostgreSQL grants it the permissions needed to create and use `owner_support`; local development with a `postgres` account is supported. For a shared or production database, prefer a dedicated non-superuser role limited to `owner_support` and audit inherited memberships and `PUBLIC` grants. A privileged credential may expose every schema it can access if the bot process is compromised; the bot's own queries are scoped to `owner_support`.
 
 Keep all schema changes within `owner_support` unless a separately reviewed requirement explicitly authorizes otherwise. Add regression tests for schema initialization, then run the test suite, build, and format check. Do not run `npm run db:init` against a live database as part of ordinary local validation.
 

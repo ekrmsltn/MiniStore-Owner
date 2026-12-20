@@ -37,4 +37,4 @@ Incoming polling updates and outgoing Telegram deliveries use separate persisted
 
 ## Startup and shutdown
 
-Startup fails if required configuration, database role checks, schema initialization, or readiness checks fail. On `SIGINT`/`SIGTERM`, the process aborts worker waits, closes the webhook server if present, waits for tasks to finish, and closes the database pool.
+Startup fails if required configuration, schema initialization, or support-schema readiness checks fail. The app does not reject database connections based on role-wide privileges; database access is controlled by the supplied credentials and PostgreSQL grants. On `SIGINT`/`SIGTERM`, the process aborts worker waits, closes the webhook server if present, waits for tasks to finish, and closes the database pool.

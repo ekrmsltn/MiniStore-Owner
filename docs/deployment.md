@@ -4,7 +4,7 @@ The Docker image is a portable production build. It contains compiled applicatio
 
 ## Docker Compose
 
-1. Copy `.env.example` to `.env` and set the runtime values. Ensure `DATABASE_URL` targets an existing PostgreSQL database and uses the dedicated role described in [Database initialization and changes](database.md). Keep `.env` and any CA files out of Git.
+1. Copy `.env.example` to `.env` and set the runtime values. Ensure `DATABASE_URL` targets an existing PostgreSQL database and has permission to create/use `owner_support`. For shared or production databases, use the dedicated role described in [Database initialization and changes](database.md). Keep `.env` and any CA files out of Git.
 2. The bot initializes the support schema from `database/schema.sql` before it starts processing Telegram updates. Back up the database before deploying releases that change the schema.
 3. Build and start the bot:
 

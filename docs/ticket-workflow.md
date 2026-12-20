@@ -11,7 +11,7 @@ The bot supports private requester-to-staff conversations. Requesters send plain
 - Notifications are queued for all configured staff while unclaimed and only the assignee after claim. The ticket and message are committed even if staff delivery is currently unavailable.
 - A resolved ticket is not reopened by a new requester message; a new ticket is created instead.
 
-Requester acknowledgements and `/start`/`/help` explain that Telegram IDs and messages are stored, ticket text is not sent to an AI service, records have retention periods, and replies are sent by human staff. Requesters are told not to send secrets.
+Requester-facing `/start`, `/help`, and message acknowledgements are intentionally brief. They ask requesters not to share passwords or payment details and confirm that support will reply in the same chat; they do not include a full storage or retention notice. See the [user manual](user_manual.md) for requester guidance and [operations and privacy](operations.md) for owner disclosure responsibilities.
 
 ## Ticket states
 

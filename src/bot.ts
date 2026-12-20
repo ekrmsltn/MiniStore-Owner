@@ -14,6 +14,8 @@ import type { QueueItem, TicketDetails, TicketService } from "./tickets.js";
 
 const STAFF_HELP =
   "Support commands:\n/inbox [page] — list active tickets\n/open <id> — view messages and activity\n/claim <id> — claim an unassigned ticket\n/handover <id> <staff_telegram_id> — transfer a ticket to another supporter\n/reply <id> <message> — send a requester-facing reply\n/resolve <id> — resolve your assigned ticket";
+const REQUESTER_HELP =
+  "Send us a message and our support team will reply here. Please don't include passwords or payment details.";
 
 function staffHelp(config: Config, userId: string): string {
   const ownerCommands =
@@ -48,10 +50,6 @@ async function staffIdOrReply(
 
 function statusLabel(item: QueueItem): string {
   return formatTicketStatus(item.status);
-}
-
-function requesterNotice(retentionDays: number): string {
-  return `Your Telegram ID and messages are stored and visible to authorized support staff. Ticket messages are not sent to an AI service. Unresolved tickets are retained until resolved; resolved tickets are normally deleted after ${retentionDays} days, though pending delivery may delay deletion by up to 30 days. Requester moderation events are deleted after ${retentionDays} days; an active block record remains until removed. Backups may retain deleted records longer. Please do not send passwords, payment-card details, or other secrets.`;
 }
 
 function formatQueue(items: QueueItem[], page: number): string {
@@ -124,9 +122,7 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
       await ctx.reply(`Support inbox ready.\n\n${staffHelp(config, userId)}`);
       return;
     }
-    await ctx.reply(
-      `Welcome. Send your support request as a text message and it will be saved in the support queue. ${requesterNotice(config.ticketRetentionDays)}`,
-    );
+    await ctx.reply(`Hi! ${REQUESTER_HELP}`);
   });
 
   bot.command("help", async (ctx) => {
@@ -136,7 +132,7 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
     await ctx.reply(
       isStaff(userId, config.staffIds)
         ? staffHelp(config, userId)
-        : `Send a text message to create or update your support request. ${requesterNotice(config.ticketRetentionDays)}`,
+        : REQUESTER_HELP,
     );
   });
 
@@ -340,19 +336,15 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
     }
     const body = ctx.message.text.trim();
     if (body.startsWith("/")) {
-      await ctx.reply(
-        `Please send your request as a text message, or use /help. ${requesterNotice(config.ticketRetentionDays)}`,
-      );
+      await ctx.reply("Please send your request as a regular message.");
       return;
     }
     if (!body) {
-      await ctx.reply("Please send a non-empty text message.");
+      await ctx.reply("Please type a message.");
       return;
     }
     if (body.length > MAX_REQUEST_LENGTH) {
-      await ctx.reply(
-        `Please keep each message under ${MAX_REQUEST_LENGTH} characters.`,
-      );
+      await ctx.reply("Please send a shorter message.");
       return;
     }
 
@@ -368,19 +360,21 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
     });
     if (result.result === "blocked") {
       await ctx.reply(
-        "This bot cannot accept new requests from your account. If you think this is a mistake, contact the service owner through an official alternative channel.",
+        "Sorry, we can't accept messages from this account. Please contact support another way.",
       );
       return;
     }
     if (result.result === "rate_limited") {
       await ctx.reply(
-        "You are sending messages too quickly. Please wait a few minutes and try again.",
+        "Please wait a few minutes before sending another message.",
       );
       return;
     }
     if (result.result !== "saved") return;
     await ctx.reply(
-      `${result.duplicate ? "Your message is already saved" : "Your message is saved"} in ticket #${result.ticketId} (${formatTicketStatus(result.status)}). Support replies will arrive in this chat. ${requesterNotice(config.ticketRetentionDays)}`,
+      result.duplicate
+        ? "We already received your message. We'll reply here."
+        : "Thanks! Your message is with our support team. We'll reply here.",
     );
   });
 
@@ -390,7 +384,7 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
     await ctx.reply(
       isStaff(userId, config.staffIds)
         ? "Use /help to see staff commands."
-        : `For now, please send support requests as text messages. Use /help for details. ${requesterNotice(config.ticketRetentionDays)}`,
+        : "Please send your support request as a text message.",
     );
   });
 

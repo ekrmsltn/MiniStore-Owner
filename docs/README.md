@@ -7,6 +7,8 @@ This documentation is for the separate Telegram support service in this reposito
 | Guide                                              | Scope                                                                           |
 | -------------------------------------------------- | ------------------------------------------------------------------------------- |
 | [Architecture and data flows](architecture.md)     | Runtime components, responsibilities, and the request/reply lifecycle.          |
+| [User manual](user_manual.md)                      | How requesters start a conversation, send messages, and receive support.        |
+| [Owner and admin manual](owner_admin_manual.md)    | Setup, staff onboarding, ticket handling, moderation, and routine checks.       |
 | [Configuration](configuration.md)                  | Environment variables, accepted values, and secure local setup.                 |
 | [Ticket and staff workflow](ticket-workflow.md)    | Requester intake, assignment, staff commands, statuses, and moderation.         |
 | [Database initialization and changes](database.md) | `owner_support` tables, automatic startup setup, and schema evolution.          |

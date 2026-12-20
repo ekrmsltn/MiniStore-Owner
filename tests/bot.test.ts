@@ -5,8 +5,8 @@ import type { Config } from "../src/config.js";
 import { createSupportBot } from "../src/bot.js";
 import type { TicketService } from "../src/tickets.js";
 
-describe("requester privacy notice", () => {
-  it("confirms messages are not sent to AI and discloses retention on first contact", async () => {
+describe("requester messages", () => {
+  it("keeps welcome and message confirmations short and nontechnical", async () => {
     const config = {
       botToken: "123:test-token",
       databaseUrl: "postgres://localhost/support",
@@ -49,6 +49,17 @@ describe("requester privacy notice", () => {
       return previous(method, payload, signal);
     });
 
+    const startUpdate = {
+      update_id: 6,
+      message: {
+        message_id: 4,
+        date: 1,
+        chat: { id: 123, type: "private", first_name: "Requester" },
+        from: { id: 123, is_bot: false, first_name: "Requester" },
+        text: "/start",
+        entities: [{ offset: 0, length: 6, type: "bot_command" }],
+      },
+    } as Update;
     const update = {
       update_id: 7,
       message: {
@@ -59,29 +70,13 @@ describe("requester privacy notice", () => {
         text: "I need help with my account.",
       },
     } as Update;
+    await bot.handleUpdate(startUpdate);
     await bot.handleUpdate(update);
 
     expect(addRequesterMessage).toHaveBeenCalledOnce();
-    expect(replies).toHaveLength(1);
-    expect(replies[0]).toContain(
-      "Ticket messages are not sent to an AI service",
-    );
-    expect(replies[0]).toContain(
-      "Unresolved tickets are retained until resolved",
-    );
-    expect(replies[0]).toContain(
-      "resolved tickets are normally deleted after 180 days",
-    );
-    expect(replies[0]).toContain(
-      "Requester moderation events are deleted after 180 days",
-    );
-    expect(replies[0]).toContain(
-      "an active block record remains until removed",
-    );
-    expect(replies[0]).toContain(
-      "pending delivery may delay deletion by up to 30 days",
-    );
-    expect(replies[0]).toContain("Backups may retain deleted records longer");
-    expect(replies[0]).not.toContain("external AI provider");
+    expect(replies).toEqual([
+      "Hi! Send us a message and our support team will reply here. Please don't include passwords or payment details.",
+      "Thanks! Your message is with our support team. We'll reply here.",
+    ]);
   });
 });

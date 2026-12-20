@@ -1,0 +1,62 @@
+# Owner and admin manual
+
+This guide covers setup and day-to-day operation of the private support bot. Here, **owner** means the Telegram account configured by `OWNER_ID`; **support staff** means the owner plus the accounts in `SUPPORTER_IDS`.
+
+## 1. Prepare and configure
+
+1. Create or choose a Telegram bot token for this support service. Do not reuse the MiniStore file-management bot token.
+2. Provision a PostgreSQL database first. The bot cannot create the database server or database itself. At startup it creates and checks its tables in the isolated `owner_support` schema.
+3. Copy [`.env.example`](../.env.example) to `.env` and set:
+   - `BOT_TOKEN` — this bot's token.
+   - `DATABASE_URL` — a PostgreSQL connection URL for the existing database.
+   - `OWNER_ID` — the owner's numeric Telegram user ID.
+   - `SUPPORTER_IDS` — optional comma-separated numeric Telegram IDs for other staff.
+4. Keep `DATABASE_SSL=true` for production and remote databases. For a shared database, use a database account limited to `owner_support`; the application accepts privileged accounts, but they increase the impact of a compromised service.
+5. Choose one transport. Leave `WEBHOOK_URL` empty for polling. For webhook mode, configure a public HTTPS URL ending in `/telegram/webhook` and a random `WEBHOOK_SECRET` of at least 32 characters. Do not run both transports or multiple bot instances for the same token.
+6. Start the bot using the deployment method in [Docker and Render deployment](deployment.md), or locally with `npm ci` followed by `npm run dev`. The first startup initializes the support schema before it starts processing updates.
+
+Configuration and defaults are listed in [Configuration](configuration.md); database behavior is explained in [Database initialization and changes](database.md).
+
+## 2. Onboard support staff
+
+- Add each staff member's Telegram ID to `SUPPORTER_IDS`; the configured owner is included automatically.
+- Ask every staff member, including the owner, to open the bot and send `/start` in a private chat. Telegram requires this before the bot can privately notify that person.
+- Staff commands work only for configured staff in private chats. If a staff member cannot receive notifications, first confirm they sent `/start`, then check service logs and the delivery queue.
+
+## 3. Handle tickets
+
+Use `/help` in the bot to see commands available to your account.
+
+| Command                              | Use                                                                                                      |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `/inbox [page]`                      | List active tickets, 20 per page, oldest first.                                                          |
+| `/open <id>`                         | View a ticket's recent messages, status, assignee, and staff activity.                                   |
+| `/claim <id>`                        | Claim an unassigned ticket. You can also use its **Claim ticket** button.                                |
+| `/reply <id> <message>`              | Send a reply to the requester through the bot. Only the current assignee can reply.                      |
+| `/handover <id> <staff_telegram_id>` | Transfer an active ticket to another configured staff member. The current assignee or owner can do this. |
+| `/resolve <id>`                      | Resolve a ticket assigned to you.                                                                        |
+
+An unclaimed ticket notifies all configured staff. The first successful claim assigns it to one person; new requester messages then notify only that assignee. A requester can keep adding messages to the active ticket. Resolving it closes that ticket; the requester's next message creates a new ticket. Assignment reflects who is responsible for the ticket, not whether someone is online in Telegram.
+
+Replies are sent as new bot messages. Do not ask staff to forward messages from personal accounts. Stale claim buttons cannot take a ticket away from its current assignee.
+
+## 4. Owner-only moderation
+
+Only the configured owner can block or unblock a requester. Use the requester's numeric Telegram ID:
+
+```text
+/block <requester_telegram_id>
+/unblock <requester_telegram_id>
+```
+
+Blocking prevents new messages from that account being accepted. It does not block configured staff, and it does not automatically delete existing tickets. Unblocking restores the ability to submit new messages. These actions are recorded as moderation events; an active block remains until removed.
+
+## 5. Privacy, retention, and routine checks
+
+- Ticket messages and Telegram IDs are stored in PostgreSQL and can be read by authorized staff and database users. Ticket text is not sent to an AI service.
+- The bot's short automatic replies do not contain a full privacy or retention notice. Before accepting real requests, provide requesters any additional disclosure required by your organization or applicable rules.
+- `TICKET_RETENTION_DAYS` defaults to 180 days for resolved tickets and moderation events. Unresolved tickets remain until resolved; active block records remain until unblocked. Backups have their own retention policy.
+- Set a suitable retention policy, protect the bot token and database credentials, and use a dedicated database role on shared or production databases. Never commit `.env` or CA certificate files.
+- Check the service is running and monitor its logs for database errors, delivery retries, worker failures, or `alert: true` queue records. Failed queue content is eventually discarded, so investigate repeated failures promptly.
+
+See [Operations and privacy](operations.md) for deployment checks and troubleshooting, and [Runtime reliability](reliability.md) for queue and transport behavior.

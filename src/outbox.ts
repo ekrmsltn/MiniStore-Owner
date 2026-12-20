@@ -59,7 +59,7 @@ export async function runOutbox(
       } else {
         await bot.api.sendMessage(
           item.recipient_telegram_id,
-          `Support reply for ticket #${item.ticket_id}:\n\n${item.body}`,
+          `Support:\n\n${item.body}`,
         );
       }
       await tickets.markOutboxDelivered(item);

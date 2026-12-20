@@ -1,18 +1,14 @@
 import type { Pool } from "pg";
 import { describe, expect, it, vi } from "vitest";
 import {
-  assertDatabaseRoleSafe,
   assertSchemaReady,
   createPoolConfig,
   initializeSchema,
 } from "../src/db.js";
 
 describe("runtime database checks", () => {
-  it("accepts a restricted role and confirms the required schema columns", async () => {
+  it("checks support schema access without rejecting the database role", async () => {
     const query = vi.fn(async (statement: string) => {
-      if (statement.includes("AS unsafe")) {
-        return { rows: [{ unsafe: false }] };
-      }
       if (statement.includes("AS ready")) {
         return { rows: [{ ready: true }] };
       }
@@ -23,11 +19,9 @@ describe("runtime database checks", () => {
 
     await expect(assertSchemaReady(pool)).resolves.toBeUndefined();
     expect(query).toHaveBeenCalledWith(
-      expect.stringContaining("runtime.rolsuper"),
-    );
-    expect(query).toHaveBeenCalledWith(
       expect.stringContaining("has_sequence_privilege"),
     );
+    expect(query).not.toHaveBeenCalledWith(expect.stringContaining("pg_roles"));
     expect(query).toHaveBeenCalledWith(
       "SELECT dead_lettered_at FROM owner_support.outbox LIMIT 0",
     );
@@ -37,34 +31,8 @@ describe("runtime database checks", () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it("refuses an overprivileged runtime role before serving tickets", async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [{ unsafe: true }] });
-    const pool = { query } as unknown as Pool;
-
-    await expect(assertDatabaseRoleSafe(pool)).rejects.toThrow(
-      /must be non-privileged/,
-    );
-    expect(query).toHaveBeenCalledOnce();
-  });
-
-  it("allows support-schema ownership while preventing access to other schemas", async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [{ unsafe: false }] });
-    const pool = { query } as unknown as Pool;
-
-    await expect(assertDatabaseRoleSafe(pool)).resolves.toBeUndefined();
-    const statement = query.mock.calls[0]?.[0] as string;
-    expect(statement).not.toContain("relation.relowner = runtime.oid");
-    expect(statement).not.toContain(
-      "has_database_privilege(runtime.oid, current_database(), 'CREATE')",
-    );
-    expect(statement).toContain("other_schema.nspname NOT IN");
-  });
-
   it("refuses to start when the runtime role lacks support-table grants", async () => {
     const query = vi.fn(async (statement: string) => {
-      if (statement.includes("AS unsafe")) {
-        return { rows: [{ unsafe: false }] };
-      }
       if (statement.includes("AS ready")) {
         return { rows: [{ ready: false }] };
       }
@@ -99,9 +67,6 @@ describe("runtime database checks", () => {
     const statements: string[] = [];
     const query = vi.fn(async (statement: string) => {
       statements.push(statement);
-      if (statement.includes("AS unsafe")) {
-        return { rows: [{ unsafe: false }] };
-      }
       if (statement.includes("AS ready")) {
         return { rows: [{ ready: true }] };
       }
@@ -143,12 +108,7 @@ describe("runtime database checks", () => {
 
   it("rejects an unsupported schema version and rolls back", async () => {
     const statements: string[] = [];
-    const query = vi.fn(async (statement: string) => {
-      if (statement.includes("AS unsafe")) {
-        return { rows: [{ unsafe: false }] };
-      }
-      return { rows: [] };
-    });
+    const query = vi.fn(async () => ({ rows: [] }));
     const clientQuery = vi.fn(async (statement: string) => {
       statements.push(statement);
       if (statement.includes("MAX(version)")) {
@@ -173,12 +133,7 @@ describe("runtime database checks", () => {
 
   it("rolls back schema SQL failures without starting the bot", async () => {
     const statements: string[] = [];
-    const query = vi.fn(async (statement: string) => {
-      if (statement.includes("AS unsafe")) {
-        return { rows: [{ unsafe: false }] };
-      }
-      return { rows: [] };
-    });
+    const query = vi.fn(async () => ({ rows: [] }));
     const schema = "CREATE TABLE owner_support.tickets (id bigint)";
     const clientQuery = vi.fn(async (statement: string) => {
       statements.push(statement);
