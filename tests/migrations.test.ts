@@ -9,11 +9,18 @@ describe("schema migrations", () => {
       resolve(process.cwd(), "database/migrations"),
     );
 
-    expect(migrations.map(({ version }) => version)).toEqual([1, 2]);
+    expect(migrations.map(({ version }) => version)).toEqual([1, 2, 3]);
     expect(migrations.map(({ name }) => name)).toEqual([
       "001_initial_schema.sql",
       "002_durable_updates_and_moderation.sql",
+      "003_remove_ai.sql",
     ]);
+    expect(migrations[2]?.sql).toContain(
+      "DROP TABLE IF EXISTS owner_support.ai_drafts",
+    );
+    expect(migrations[2]?.sql).toContain(
+      "DROP TABLE IF EXISTS owner_support.ai_jobs",
+    );
     expect(
       migrations.every(({ checksum }) => /^[a-f\d]{64}$/.test(checksum)),
     ).toBe(true);
@@ -49,12 +56,12 @@ describe("schema migrations", () => {
     const firstRunStatements = [...statements];
     await applyMigrations(pool, migrations);
 
-    expect(applied).toHaveLength(2);
-    expect(firstRunStatements.filter((sql) => sql === "BEGIN")).toHaveLength(2);
+    expect(applied).toHaveLength(3);
+    expect(firstRunStatements.filter((sql) => sql === "BEGIN")).toHaveLength(3);
     expect(firstRunStatements.filter((sql) => sql === "COMMIT")).toHaveLength(
-      2,
+      3,
     );
-    expect(statements.filter((sql) => sql === "BEGIN")).toHaveLength(2);
+    expect(statements.filter((sql) => sql === "BEGIN")).toHaveLength(3);
     expect(client.release).toHaveBeenCalledTimes(2);
   });
 });

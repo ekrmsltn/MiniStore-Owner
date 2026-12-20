@@ -1,7 +1,9 @@
 import { Pool, type PoolClient } from "pg";
 import type { Config } from "./config.js";
 
-export function createPool(config: Config): Pool {
+export function createPool(
+  config: Pick<Config, "databaseUrl" | "databaseSsl">,
+): Pool {
   return new Pool({
     connectionString: config.databaseUrl,
     ssl: config.databaseSsl ? { rejectUnauthorized: true } : false,
@@ -36,8 +38,6 @@ export async function assertSchemaReady(pool: Pool): Promise<void> {
     "SELECT requester_telegram_id FROM owner_support.blocked_requesters LIMIT 0",
   );
   await pool.query("SELECT id FROM owner_support.ticket_events LIMIT 0");
-  await pool.query("SELECT id FROM owner_support.ai_jobs LIMIT 0");
-  await pool.query("SELECT ticket_id FROM owner_support.ai_drafts LIMIT 0");
   await pool.query("SELECT id FROM owner_support.outbox LIMIT 0");
   await pool.query(
     "SELECT update_id FROM owner_support.telegram_updates LIMIT 0",

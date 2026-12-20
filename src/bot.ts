@@ -13,7 +13,7 @@ import {
 import type { QueueItem, TicketDetails, TicketService } from "./tickets.js";
 
 const STAFF_HELP =
-  "Support commands:\n/inbox [page] — list active tickets\n/open <id> — view messages, activity, and any internal AI triage/draft\n/claim <id> — claim an unassigned ticket\n/handover <id> <staff_telegram_id> — transfer a ticket to another supporter\n/reply <id> <message> — send a requester-facing reply\n/resolve <id> — resolve your assigned ticket\nAI drafts are suggestions only; review/edit them and use /reply to send a human-approved response.";
+  "Support commands:\n/inbox [page] — list active tickets\n/open <id> — view messages and activity\n/claim <id> — claim an unassigned ticket\n/handover <id> <staff_telegram_id> — transfer a ticket to another supporter\n/reply <id> <message> — send a requester-facing reply\n/resolve <id> — resolve your assigned ticket";
 
 function staffHelp(config: Config, userId: string): string {
   const ownerCommands =
@@ -51,8 +51,7 @@ function statusLabel(item: QueueItem): string {
 }
 
 function requesterNotice(retentionDays: number): string {
-  const notice = `Your Telegram ID and messages are stored and visible to authorized support staff. Unresolved tickets are retained until resolved; resolved tickets are normally deleted after ${retentionDays} days, though pending delivery may delay deletion. Requester moderation events are deleted after ${retentionDays} days; an active block record remains until removed. Backups may retain deleted records longer.`;
-  return `${notice} Recent request text and approved support guidance may be processed by our configured external AI provider to prepare internal summaries and draft replies. A human reviews and sends any reply; AI never replies automatically. Please do not send passwords, payment-card details, or other secrets.`;
+  return `Your Telegram ID and messages are stored and visible to authorized support staff. Ticket messages are not sent to an AI service. Unresolved tickets are retained until resolved; resolved tickets are normally deleted after ${retentionDays} days, though pending delivery may delay deletion. Requester moderation events are deleted after ${retentionDays} days; an active block record remains until removed. Backups may retain deleted records longer. Please do not send passwords, payment-card details, or other secrets.`;
 }
 
 function formatQueue(items: QueueItem[], page: number): string {
@@ -65,10 +64,7 @@ function formatQueue(items: QueueItem[], page: number): string {
     const assigned = item.assignee_telegram_id
       ? `assigned to ${item.assignee_telegram_id}`
       : "unclaimed";
-    const triage = item.ai_category
-      ? `; AI ${item.ai_category}/${item.ai_priority}`
-      : "";
-    return `#${item.id} — ${statusLabel(item)}; ${assigned}; requester ${item.requester_telegram_id}${triage}`;
+    return `#${item.id} — ${statusLabel(item)}; ${assigned}; requester ${item.requester_telegram_id}`;
   });
   const nextPage = items.length === 20 ? `\nNext page: /inbox ${page + 1}` : "";
   return `Active tickets (page ${page}; oldest first):\n${lines.join("\n")}${nextPage}`;
@@ -90,10 +86,6 @@ function formatTicket(details: TicketDetails): string {
     return `${sender}: ${body}`;
   });
   let output = header;
-  if (details.aiDraft) {
-    const { category, priority, summary, draft } = details.aiDraft;
-    output += `\n\nAI triage (internal suggestion; review before replying): ${category} / ${priority}\nSummary: ${summary}\nDraft (not sent):\n${draft}`;
-  }
   if (details.events.length > 0) {
     const activity = details.events.map((event) => {
       switch (event.event_type) {
@@ -369,7 +361,6 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
       updateId: ctx.update.update_id.toString(),
       body,
       staffIds: config.staffIds,
-      scheduleAi: true,
       rateLimit: {
         maxMessages: config.requesterRateLimit,
         windowSeconds: config.requesterRateWindowSeconds,

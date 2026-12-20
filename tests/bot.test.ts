@@ -6,18 +6,13 @@ import { createSupportBot } from "../src/bot.js";
 import type { TicketService } from "../src/tickets.js";
 
 describe("requester privacy notice", () => {
-  it("discloses AI processing and retention on an ordinary first text message", async () => {
+  it("confirms messages are not sent to AI and discloses retention on first contact", async () => {
     const config = {
       botToken: "123:test-token",
       databaseUrl: "postgres://localhost/support",
       databaseSsl: true,
       ownerId: "999",
       staffIds: ["999"],
-      ai: {
-        baseUrl: "https://ai.example/v1",
-        apiKey: "test-key",
-        model: "test-model",
-      },
       port: 3000,
       requesterRateLimit: 5,
       requesterRateWindowSeconds: 300,
@@ -68,7 +63,9 @@ describe("requester privacy notice", () => {
 
     expect(addRequesterMessage).toHaveBeenCalledOnce();
     expect(replies).toHaveLength(1);
-    expect(replies[0]).toContain("external AI provider");
+    expect(replies[0]).toContain(
+      "Ticket messages are not sent to an AI service",
+    );
     expect(replies[0]).toContain(
       "Unresolved tickets are retained until resolved",
     );
@@ -83,6 +80,6 @@ describe("requester privacy notice", () => {
     );
     expect(replies[0]).toContain("pending delivery may delay deletion");
     expect(replies[0]).toContain("Backups may retain deleted records longer");
-    expect(replies[0]).toContain("AI never replies automatically");
+    expect(replies[0]).not.toContain("external AI provider");
   });
 });

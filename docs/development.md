@@ -9,20 +9,20 @@ npm run dev
 npm test
 npm run build
 npm run format:check
+npm run security:audit
 npm run db:migrate
 ```
 
-`npm run dev`, `npm run start`, and `npm run db:migrate` load `.env`. Production startup uses compiled output under `dist/`. `npm run db:migrate` contacts the configured PostgreSQL database; review its target and migration files before running it. Unit tests should use test configuration and must not use live credentials or a production database.
+`npm run dev`, `npm run start`, and `npm run db:migrate` load `.env`. Production startup uses compiled output under `dist/`. `npm run db:migrate` requires the separate `MIGRATION_DATABASE_URL` and contacts that PostgreSQL target; provide it only to the one-off migration process. Review its target and migration files before running it. Unit tests should use test configuration and must not use live credentials or a production database.
 
 ## Test areas
 
 | Test file                                             | Coverage focus                                                                                      |
 | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `tests/config.test.ts`                                | Required settings, ID parsing, bounds, AI provider settings, and webhook validation.                |
+| `tests/config.test.ts`                                | Required settings, ID parsing, bounds, and webhook validation.                                      |
 | `tests/domain.test.ts`                                | Parsing, shared limits, and backoff calculation.                                                    |
 | `tests/tickets.test.ts`                               | Ticket service transactions, input limits, ownership, queueing, deduplication, and retention rules. |
 | `tests/bot.test.ts`                                   | Telegram command access, staff/requester behavior, and private-chat handling.                       |
-| `tests/ai.test.ts`, `tests/ai-worker.test.ts`         | Provider request/response validation and asynchronous job behavior.                                 |
 | `tests/outbox.test.ts`                                | Persisted message delivery and retry behavior.                                                      |
 | `tests/polling.test.ts`, `tests/update-queue.test.ts` | Durable polling behavior, update ordering, and queue leasing/retries.                               |
 | `tests/webhook.test.ts`                               | Webhook validation, payload handling, and health endpoints.                                         |

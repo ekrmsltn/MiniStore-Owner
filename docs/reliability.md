@@ -1,6 +1,6 @@
 # Runtime reliability
 
-The service uses separate durable paths for inbound polling updates, outbound Telegram messages, and AI work. Each worker uses database state and lease expiry to recover work after interruption. These mechanisms improve durability but do not provide exactly-once Telegram delivery.
+The service uses separate durable paths for inbound polling updates and outbound Telegram messages. Each worker uses database state and lease expiry to recover work after interruption. These mechanisms improve durability but do not provide exactly-once Telegram delivery.
 
 ## Long polling and inbound update queue
 
@@ -27,8 +27,8 @@ Telegram does not provide a `sendMessage` idempotency key. If Telegram accepts a
 Webhook deployments expose:
 
 - `GET /live` — process liveness; returns HTTP 200 while the handler can serve requests.
-- `GET /health` — readiness; returns HTTP 200 only when PostgreSQL answers and the outbox, AI, and retention workers are running; otherwise returns HTTP 503.
+- `GET /health` — readiness; returns HTTP 200 only when PostgreSQL answers and the outbox and retention workers are running; otherwise returns HTTP 503.
 
-Readiness does not guarantee that the AI provider or Telegram API is reachable. Monitor worker error logs and delivery/backlog behavior separately. Polling mode does not start the webhook HTTP server.
+Readiness does not guarantee that the Telegram API is reachable. Monitor worker error logs and delivery/backlog behavior separately. Polling mode does not start the webhook HTTP server.
 
 On `SIGINT`/`SIGTERM`, the process aborts worker waits, stops accepting webhook requests, waits for tasks, and closes the PostgreSQL pool. Deploy only one polling or webhook consumer for each bot token to avoid competing Telegram consumers.

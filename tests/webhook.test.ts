@@ -6,7 +6,7 @@ import { startWebhookServer } from "../src/webhook.js";
 
 const config = {
   webhookUrl: "https://support.example/telegram/webhook",
-  webhookSecret: "test_secret",
+  webhookSecret: "test_secret_0123456789abcdef0123456789",
   port: 0,
 } as Config;
 
@@ -69,17 +69,61 @@ describe("webhook server", () => {
 
     const failed = await fetch(url, {
       method: "POST",
-      headers: { "x-telegram-bot-api-secret-token": "test_secret" },
+      headers: {
+        "x-telegram-bot-api-secret-token": config.webhookSecret,
+      },
       body: JSON.stringify({ update_id: 1 }),
     });
     expect(failed.status).toBe(500);
 
     const retried = await fetch(url, {
       method: "POST",
-      headers: { "x-telegram-bot-api-secret-token": "test_secret" },
+      headers: {
+        "x-telegram-bot-api-secret-token": config.webhookSecret,
+      },
       body: JSON.stringify({ update_id: 1 }),
     });
     expect(retried.status).toBe(200);
     expect(handleUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects excess concurrent webhook updates with a retryable response", async () => {
+    const bot = new Bot("123:test-token");
+    vi.spyOn(bot.api, "setWebhook").mockResolvedValue(true);
+    let releaseUpdate!: () => void;
+    const updateGate = new Promise<void>((resolve) => {
+      releaseUpdate = resolve;
+    });
+    const handleUpdate = vi
+      .spyOn(bot, "handleUpdate")
+      .mockImplementation(async () => updateGate);
+    const server = await startWebhookServer(bot, config, async () => true);
+    servers.push(server);
+    const address = server.address() as AddressInfo;
+    const url = `http://127.0.0.1:${address.port}/telegram/webhook`;
+    const statuses: number[] = [];
+
+    const responses = Array.from({ length: 17 }, () =>
+      fetch(url, {
+        method: "POST",
+        headers: {
+          "x-telegram-bot-api-secret-token": config.webhookSecret,
+        },
+        body: JSON.stringify({ update_id: 1 }),
+      }).then((response) => {
+        statuses.push(response.status);
+        return response;
+      }),
+    );
+
+    await vi.waitFor(() => expect(handleUpdate).toHaveBeenCalledTimes(16));
+    await vi.waitFor(() => expect(statuses).toContain(503));
+    releaseUpdate();
+    const completed = await Promise.all(responses);
+
+    expect(
+      completed.filter((response) => response.status === 503),
+    ).toHaveLength(1);
+    expect(handleUpdate).toHaveBeenCalledTimes(16);
   });
 });

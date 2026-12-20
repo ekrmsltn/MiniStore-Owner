@@ -58,36 +58,6 @@ CREATE TABLE IF NOT EXISTS owner_support.ticket_events (
 CREATE INDEX IF NOT EXISTS ticket_events_order
   ON owner_support.ticket_events (ticket_id, created_at, id);
 
-CREATE TABLE IF NOT EXISTS owner_support.ai_jobs (
-  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  ticket_id bigint NOT NULL REFERENCES owner_support.tickets(id) ON DELETE CASCADE,
-  source_message_id bigint NOT NULL UNIQUE
-    REFERENCES owner_support.messages(id) ON DELETE CASCADE,
-  attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-  available_at timestamptz NOT NULL DEFAULT now(),
-  lease_expires_at timestamptz,
-  lease_token uuid,
-  completed_at timestamptz,
-  last_error text,
-  created_at timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE INDEX IF NOT EXISTS ai_jobs_ready
-  ON owner_support.ai_jobs (available_at, id)
-  WHERE completed_at IS NULL;
-
-CREATE TABLE IF NOT EXISTS owner_support.ai_drafts (
-  ticket_id bigint PRIMARY KEY REFERENCES owner_support.tickets(id) ON DELETE CASCADE,
-  source_message_id bigint NOT NULL
-    REFERENCES owner_support.messages(id) ON DELETE CASCADE,
-  category text NOT NULL
-    CHECK (category IN ('account', 'billing', 'technical', 'how_to', 'feedback', 'other')),
-  priority text NOT NULL CHECK (priority IN ('low', 'normal', 'high')),
-  summary text NOT NULL CHECK (length(summary) BETWEEN 1 AND 500),
-  draft text NOT NULL CHECK (length(draft) BETWEEN 1 AND 1800),
-  updated_at timestamptz NOT NULL DEFAULT now()
-);
-
 CREATE TABLE IF NOT EXISTS owner_support.outbox (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   dedupe_key text NOT NULL UNIQUE,

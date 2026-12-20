@@ -1,11 +1,5 @@
 import type { Pool } from "pg";
 import { randomUUID } from "node:crypto";
-import type {
-  AiCategory,
-  AiConversationMessage,
-  AiDraft,
-  AiPriority,
-} from "./ai.js";
 import { inTransaction } from "./db.js";
 import {
   DEFAULT_REQUESTER_RATE_LIMIT,
@@ -39,14 +33,11 @@ export interface QueueItem {
   assignee_telegram_id: string | null;
   requester_telegram_id: string;
   updated_at: Date;
-  ai_category: AiCategory | null;
-  ai_priority: AiPriority | null;
 }
 
 export interface TicketDetails {
   ticket: TicketRow;
   messages: MessageRow[];
-  aiDraft: AiDraft | null;
   events: TicketEventRow[];
 }
 
@@ -56,19 +47,6 @@ export interface TicketEventRow {
   from_assignee_telegram_id: string | null;
   to_assignee_telegram_id: string | null;
   created_at: Date;
-}
-
-export interface AiJob {
-  id: string;
-  ticket_id: string;
-  source_message_id: string;
-  lease_token: string;
-  attempts: number;
-}
-
-export interface AiContext {
-  latestRequesterMessageId: string;
-  messages: AiConversationMessage[];
 }
 
 export interface OutboxItem {
@@ -122,7 +100,6 @@ export class TicketService {
     updateId: string;
     body: string;
     staffIds: readonly string[];
-    scheduleAi?: boolean;
     rateLimit?: { maxMessages: number; windowSeconds: number };
   }): Promise<RequestResult> {
     if (!input.body.trim() || input.body.length > MAX_REQUEST_LENGTH) {
@@ -214,15 +191,6 @@ export class TicketService {
           status: ticket.status,
           duplicate: true,
         };
-      }
-
-      if (input.scheduleAi) {
-        await client.query(
-          `INSERT INTO owner_support.ai_jobs (ticket_id, source_message_id)
-           VALUES ($1, $2)
-           ON CONFLICT (source_message_id) DO NOTHING`,
-          [ticket.id, message.rows[0].id],
-        );
       }
 
       const status: TicketStatus = ticket.assignee_telegram_id
@@ -553,16 +521,8 @@ export class TicketService {
   async listInbox(limit = 20, offset = 0): Promise<QueueItem[]> {
     const result = await this.pool.query<QueueItem>(
       `SELECT ticket.id, ticket.status, ticket.assignee_telegram_id,
-              ticket.requester_telegram_id, ticket.updated_at,
-              draft.category AS ai_category, draft.priority AS ai_priority
+              ticket.requester_telegram_id, ticket.updated_at
        FROM owner_support.tickets AS ticket
-       LEFT JOIN owner_support.ai_drafts AS draft
-         ON draft.ticket_id = ticket.id
-        AND draft.source_message_id = (
-          SELECT id FROM owner_support.messages
-          WHERE ticket_id = ticket.id AND sender_role = 'requester'
-          ORDER BY id DESC LIMIT 1
-        )
        WHERE ticket.status <> 'resolved'
        ORDER BY CASE ticket.status WHEN 'open' THEN 0 ELSE 1 END, ticket.updated_at ASC
        LIMIT $1 OFFSET $2`,
@@ -590,17 +550,6 @@ export class TicketService {
        LIMIT 20`,
       [ticketId],
     );
-    const aiResult = await this.pool.query<AiDraft>(
-      `SELECT category, priority, summary, draft
-       FROM owner_support.ai_drafts AS draft
-       WHERE ticket_id = $1
-         AND source_message_id = (
-           SELECT id FROM owner_support.messages
-           WHERE ticket_id = $1 AND sender_role = 'requester'
-           ORDER BY id DESC LIMIT 1
-         )`,
-      [ticketId],
-    );
     const eventResult = await this.pool.query<TicketEventRow>(
       `SELECT actor_telegram_id, event_type, from_assignee_telegram_id,
               to_assignee_telegram_id, created_at
@@ -613,157 +562,8 @@ export class TicketService {
     return {
       ticket,
       messages: messageResult.rows.reverse(),
-      aiDraft: aiResult.rows[0] ?? null,
       events: eventResult.rows.reverse(),
     };
-  }
-
-  async claimAiJob(): Promise<AiJob | null> {
-    const leaseToken = randomUUID();
-    const result = await this.pool.query<AiJob>(
-      `WITH next_job AS (
-         SELECT id
-         FROM owner_support.ai_jobs
-         WHERE completed_at IS NULL
-           AND available_at <= now()
-           AND (lease_expires_at IS NULL OR lease_expires_at < now())
-         ORDER BY id
-         FOR UPDATE SKIP LOCKED
-         LIMIT 1
-       )
-       UPDATE owner_support.ai_jobs AS job
-       SET lease_token = $1::uuid,
-           lease_expires_at = now() + interval '90 seconds',
-           attempts = job.attempts + 1
-       FROM next_job
-       WHERE job.id = next_job.id
-       RETURNING job.id, job.ticket_id, job.source_message_id, job.attempts,
-                 job.lease_token`,
-      [leaseToken],
-    );
-    return result.rows[0] ?? null;
-  }
-
-  async getAiContext(ticketId: string): Promise<AiContext | null> {
-    const ticketResult = await this.pool.query<{ status: TicketStatus }>(
-      "SELECT status FROM owner_support.tickets WHERE id = $1",
-      [ticketId],
-    );
-    const ticket = ticketResult.rows[0];
-    if (!ticket || ticket.status === "resolved") return null;
-
-    const latestResult = await this.pool.query<{ id: string }>(
-      `SELECT id FROM owner_support.messages
-       WHERE ticket_id = $1 AND sender_role = 'requester'
-       ORDER BY id DESC LIMIT 1`,
-      [ticketId],
-    );
-    const latestRequesterMessageId = latestResult.rows[0]?.id;
-    if (!latestRequesterMessageId) return null;
-
-    const messageResult = await this.pool.query<MessageRow>(
-      `SELECT id, ticket_id, sender_telegram_id, sender_role, body, created_at
-       FROM owner_support.messages
-       WHERE ticket_id = $1
-       ORDER BY id DESC LIMIT 10`,
-      [ticketId],
-    );
-    return {
-      latestRequesterMessageId,
-      messages: messageResult.rows.reverse().map((message) => ({
-        senderRole: message.sender_role,
-        body: message.body,
-      })),
-    };
-  }
-
-  async completeAiJob(job: AiJob): Promise<void> {
-    await this.pool.query(
-      `UPDATE owner_support.ai_jobs
-       SET completed_at = now(), lease_token = NULL, lease_expires_at = NULL
-       WHERE id = $1 AND lease_token = $2 AND completed_at IS NULL`,
-      [job.id, job.lease_token],
-    );
-  }
-
-  async saveAiDraft(job: AiJob, draft: AiDraft): Promise<boolean> {
-    return inTransaction(this.pool, async (client) => {
-      const currentJob = await client.query<{ id: string }>(
-        `SELECT id FROM owner_support.ai_jobs
-         WHERE id = $1 AND lease_token = $2 AND completed_at IS NULL
-         FOR UPDATE`,
-        [job.id, job.lease_token],
-      );
-      if (!currentJob.rows[0]) return false;
-
-      const ticketResult = await client.query<{ status: TicketStatus }>(
-        "SELECT status FROM owner_support.tickets WHERE id = $1 FOR UPDATE",
-        [job.ticket_id],
-      );
-      const latestResult = await client.query<{ id: string }>(
-        `SELECT id FROM owner_support.messages
-         WHERE ticket_id = $1 AND sender_role = 'requester'
-         ORDER BY id DESC LIMIT 1`,
-        [job.ticket_id],
-      );
-      const ticket = ticketResult.rows[0];
-      const latestRequesterMessageId = latestResult.rows[0]?.id;
-      if (
-        ticket?.status !== "resolved" &&
-        ticket &&
-        latestRequesterMessageId === job.source_message_id
-      ) {
-        await client.query(
-          `INSERT INTO owner_support.ai_drafts
-             (ticket_id, source_message_id, category, priority, summary, draft)
-           VALUES ($1, $2, $3, $4, $5, $6)
-           ON CONFLICT (ticket_id) DO UPDATE
-           SET source_message_id = EXCLUDED.source_message_id,
-               category = EXCLUDED.category,
-               priority = EXCLUDED.priority,
-               summary = EXCLUDED.summary,
-               draft = EXCLUDED.draft,
-               updated_at = now()`,
-          [
-            job.ticket_id,
-            job.source_message_id,
-            draft.category,
-            draft.priority,
-            draft.summary,
-            draft.draft,
-          ],
-        );
-      }
-
-      await client.query(
-        `UPDATE owner_support.ai_jobs
-         SET completed_at = now(), lease_token = NULL, lease_expires_at = NULL,
-             last_error = NULL
-         WHERE id = $1 AND lease_token = $2`,
-        [job.id, job.lease_token],
-      );
-      return (
-        ticket?.status !== "resolved" &&
-        Boolean(ticket) &&
-        latestRequesterMessageId === job.source_message_id
-      );
-    });
-  }
-
-  async retryAiJob(
-    job: AiJob,
-    errorCode: string,
-    delayMs: number,
-  ): Promise<void> {
-    await this.pool.query(
-      `UPDATE owner_support.ai_jobs
-       SET available_at = now() + ($3 * interval '1 millisecond'),
-           lease_token = NULL,
-           lease_expires_at = NULL,
-           last_error = $4
-       WHERE id = $1 AND lease_token = $2 AND completed_at IS NULL`,
-      [job.id, job.lease_token, delayMs, errorCode.slice(0, 100)],
-    );
   }
 
   async claimOutboxItem(): Promise<OutboxItem | null> {

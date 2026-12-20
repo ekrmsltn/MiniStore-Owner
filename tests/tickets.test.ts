@@ -61,7 +61,7 @@ describe("ticket service input and inbox queries", () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it("queues AI triage in the same transaction as a new requester message", async () => {
+  it("saves requester messages and queues staff notifications transactionally", async () => {
     const query = vi.fn(async (statement: string) => {
       if (statement.includes("SELECT ticket_id FROM owner_support.messages")) {
         return { rows: [] };
@@ -98,13 +98,18 @@ describe("ticket service input and inbox queries", () => {
       updateId: "500",
       body: "I need help signing in.",
       staffIds: ["200"],
-      scheduleAi: true,
     });
 
-    expect(query).toHaveBeenCalledWith(
-      expect.stringContaining("INSERT INTO owner_support.ai_jobs"),
-      ["9", "55"],
-    );
+    expect(
+      query.mock.calls.some(([statement]) =>
+        statement.includes("INSERT INTO owner_support.outbox"),
+      ),
+    ).toBe(true);
+    expect(
+      query.mock.calls.some(([statement]) =>
+        /ai_jobs|ai_drafts/i.test(statement),
+      ),
+    ).toBe(false);
     expect(query.mock.calls[0]?.[0]).toBe("BEGIN");
     expect(query.mock.calls.at(-1)?.[0]).toBe("COMMIT");
   });
@@ -320,46 +325,5 @@ describe("ticket service input and inbox queries", () => {
     await expect(
       tickets.deleteExpiredRequesterModerationEvents(0),
     ).rejects.toThrow(RangeError);
-  });
-
-  it("does not persist a provider result after a newer requester message arrives", async () => {
-    const query = vi.fn(async (statement: string) => {
-      if (statement.includes("SELECT id FROM owner_support.ai_jobs")) {
-        return { rows: [{ id: "1" }] };
-      }
-      if (statement.includes("SELECT status FROM owner_support.tickets")) {
-        return { rows: [{ status: "claimed" }] };
-      }
-      if (statement.includes("SELECT id FROM owner_support.messages")) {
-        return { rows: [{ id: "26" }] };
-      }
-      return { rows: [] };
-    });
-    const tickets = new TicketService({
-      connect: vi.fn().mockResolvedValue({ query, release: vi.fn() }),
-    } as unknown as Pool);
-
-    const saved = await tickets.saveAiDraft(
-      {
-        id: "1",
-        ticket_id: "8",
-        source_message_id: "25",
-        lease_token: "lease",
-        attempts: 1,
-      },
-      {
-        category: "technical",
-        priority: "normal",
-        summary: "Old request.",
-        draft: "Old suggestion.",
-      },
-    );
-
-    expect(saved).toBe(false);
-    expect(
-      query.mock.calls.some(([statement]) =>
-        statement.includes("INSERT INTO owner_support.ai_drafts"),
-      ),
-    ).toBe(false);
   });
 });

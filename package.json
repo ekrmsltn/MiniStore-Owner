@@ -9,6 +9,7 @@
     "start": "dotenv -e .env --no-expand -- node dist/src/main.js",
     "db:migrate": "dotenv -e .env --no-expand -- node --import=tsx scripts/migrate.ts",
     "test": "vitest run",
+    "security:audit": "npm audit --audit-level=moderate",
     "format:check": "prettier --check package.json tsconfig.json tsconfig.build.json compose.yaml render.yaml README.md \"docs/**/*.md\" \"src/**/*.ts\" \"tests/**/*.ts\" \"scripts/**/*.ts\""
   },
   "dependencies": {

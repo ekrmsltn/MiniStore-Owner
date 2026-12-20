@@ -9,7 +9,6 @@ This documentation is for the separate Telegram support service in this reposito
 | [Architecture and data flows](architecture.md)  | Runtime components, responsibilities, and the request/reply lifecycle.                      |
 | [Configuration](configuration.md)               | Environment variables, accepted values, and secure local setup.                             |
 | [Ticket and staff workflow](ticket-workflow.md) | Requester intake, assignment, staff commands, statuses, and moderation.                     |
-| [AI processing](ai-processing.md)               | Triage and draft generation, provider requirements, and data handling.                      |
 | [Database and migrations](database.md)          | `owner_support` tables, migration files, and migration process.                             |
 | [Runtime reliability](reliability.md)           | Telegram transports, durable queues, retries, health, and shutdown.                         |
 | [Operations and privacy](operations.md)         | Production checklist, privacy obligations, retention, and troubleshooting.                  |
@@ -24,9 +23,8 @@ The root [README](../README.md) is the quick-start and command reference. For au
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
 | `src/main.ts`                                          | Validate startup dependencies, construct services, launch workers and one Telegram transport, and stop gracefully. |
 | `src/bot.ts`                                           | Private-chat handlers, staff commands, requester acknowledgements, and Telegram UI.                                |
-| `src/tickets.ts`                                       | Transactional ticket, message, assignment, moderation, AI-job, audit, and outbox operations.                       |
+| `src/tickets.ts`                                       | Transactional ticket, message, assignment, moderation, audit, and outbox operations.                               |
 | `src/domain.ts`                                        | Shared limits, status types, parsing, and retry timing.                                                            |
-| `src/ai.ts`, `src/ai-worker.ts`                        | AI provider adapter and asynchronous triage/draft worker.                                                          |
 | `src/outbox.ts`                                        | Send persisted staff notifications and requester replies through Telegram.                                         |
 | `src/polling.ts`, `src/update-queue.ts`                | Long-polling transport and durable inbound-update queue.                                                           |
 | `src/webhook.ts`                                       | Webhook HTTP server, payload checks, secret validation, and health endpoints.                                      |

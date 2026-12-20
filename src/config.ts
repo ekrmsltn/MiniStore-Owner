@@ -1,17 +1,9 @@
-import { isAbsolute } from "node:path";
 import {
   DEFAULT_REQUESTER_RATE_LIMIT,
   DEFAULT_REQUESTER_RATE_WINDOW_SECONDS,
   DEFAULT_TICKET_RETENTION_DAYS,
   MAX_SIGNED_BIGINT,
 } from "./domain.js";
-
-export interface AiConfig {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  knowledgeBaseFile?: string;
-}
 
 export interface Config {
   botToken: string;
@@ -21,7 +13,6 @@ export interface Config {
   staffIds: string[];
   webhookUrl?: string;
   webhookSecret?: string;
-  ai: AiConfig;
   port: number;
   requesterRateLimit: number;
   requesterRateWindowSeconds: number;
@@ -49,6 +40,25 @@ function readDatabaseSsl(): boolean {
   if (value === "true") return true;
   if (value === "false") return false;
   throw new Error("DATABASE_SSL must be true or false");
+}
+
+export function loadDatabaseConfig(
+  databaseUrl = required("DATABASE_URL"),
+): Pick<Config, "databaseUrl" | "databaseSsl"> {
+  return { databaseUrl, databaseSsl: readDatabaseSsl() };
+}
+
+export function loadMigrationDatabaseConfig(): Pick<
+  Config,
+  "databaseUrl" | "databaseSsl"
+> {
+  const migrationDatabaseUrl = process.env.MIGRATION_DATABASE_URL?.trim();
+  if (!migrationDatabaseUrl) {
+    throw new Error(
+      "MIGRATION_DATABASE_URL is required for schema migrations; do not use the runtime database role",
+    );
+  }
+  return loadDatabaseConfig(migrationDatabaseUrl);
 }
 
 function readPort(): number {
@@ -79,55 +89,8 @@ function readPositiveInteger(
   return parsed;
 }
 
-function readAiConfig(): AiConfig {
-  const baseUrl = process.env.AI_BASE_URL?.trim() ?? "";
-  const apiKey = process.env.AI_API_KEY?.trim() ?? "";
-  const model = process.env.AI_MODEL?.trim() ?? "";
-  const knowledgeBaseFile = process.env.AI_KNOWLEDGE_BASE_FILE?.trim() ?? "";
-
-  if (!apiKey || !model) {
-    throw new Error(
-      "AI_API_KEY and AI_MODEL are required to start the support bot",
-    );
-  }
-
-  const endpoint = baseUrl || "https://api.openai.com/v1";
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(endpoint);
-  } catch {
-    throw new Error("AI_BASE_URL must be a valid HTTPS URL");
-  }
-  const localHttp =
-    parsedUrl.protocol === "http:" &&
-    ["localhost", "127.0.0.1", "::1", "[::1]"].includes(parsedUrl.hostname);
-  if (
-    (parsedUrl.protocol !== "https:" && !localHttp) ||
-    parsedUrl.username !== "" ||
-    parsedUrl.password !== "" ||
-    parsedUrl.search !== "" ||
-    parsedUrl.hash !== ""
-  ) {
-    throw new Error(
-      "AI_BASE_URL must use HTTPS, except for a local development server",
-    );
-  }
-
-  if (knowledgeBaseFile && !isAbsolute(knowledgeBaseFile)) {
-    throw new Error("AI_KNOWLEDGE_BASE_FILE must be an absolute file path");
-  }
-
-  return {
-    baseUrl: endpoint.replace(/\/+$/, ""),
-    apiKey,
-    model,
-    ...(knowledgeBaseFile ? { knowledgeBaseFile } : {}),
-  };
-}
-
 export function loadConfig(): Config {
   const ownerId = telegramId(required("OWNER_ID"), "OWNER_ID");
-  const ai = readAiConfig();
   const staffIds = new Set([ownerId]);
   const configuredStaff = process.env.SUPPORTER_IDS?.trim();
   if (configuredStaff) {
@@ -159,20 +122,18 @@ export function loadConfig(): Config {
         "WEBHOOK_URL must be an HTTPS URL ending in /telegram/webhook",
       );
     }
-    if (!webhookSecret || !/^[A-Za-z0-9_-]{1,256}$/.test(webhookSecret)) {
+    if (!webhookSecret || !/^[A-Za-z0-9_-]{32,256}$/.test(webhookSecret)) {
       throw new Error(
-        "WEBHOOK_SECRET is required for webhooks and must use Telegram-compatible characters",
+        "WEBHOOK_SECRET is required for webhooks and must be at least 32 characters, with a 256-character maximum",
       );
     }
   }
 
   return {
     botToken: required("BOT_TOKEN"),
-    databaseUrl: required("DATABASE_URL"),
-    databaseSsl: readDatabaseSsl(),
+    ...loadDatabaseConfig(),
     ownerId,
     staffIds: [...staffIds],
-    ai,
     ...(webhookUrl && webhookSecret ? { webhookUrl, webhookSecret } : {}),
     port: readPort(),
     requesterRateLimit: readPositiveInteger(

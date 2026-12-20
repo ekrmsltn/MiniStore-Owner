@@ -1,5 +1,3 @@
-import { AiTriageProvider, loadKnowledgeBase } from "./ai.js";
-import { runAiDraftWorker } from "./ai-worker.js";
 import { createSupportBot } from "./bot.js";
 import { loadConfig } from "./config.js";
 import { assertSchemaReady, createPool } from "./db.js";
@@ -17,11 +15,10 @@ async function main(): Promise<void> {
   let webhookServer: Awaited<ReturnType<typeof startWebhookServer>> | undefined;
   let outboxAbort: AbortController | undefined;
   let outboxTask: Promise<void> | undefined;
-  let aiTask: Promise<void> | undefined;
   let retentionTask: Promise<void> | undefined;
   let pollingTask: Promise<void> | undefined;
   let bot: ReturnType<typeof createSupportBot> | undefined;
-  const workerReadiness = { outbox: false, ai: false, retention: false };
+  const workerReadiness = { outbox: false, retention: false };
   const trackWorker = (
     task: Promise<void>,
     worker: keyof typeof workerReadiness,
@@ -36,10 +33,6 @@ async function main(): Promise<void> {
     await assertSchemaReady(pool);
     const tickets = new TicketService(pool);
     const inboundUpdates = new InboundUpdateQueue(pool);
-    const aiProvider = new AiTriageProvider(
-      config.ai,
-      await loadKnowledgeBase(config.ai),
-    );
     bot = createSupportBot(config, tickets);
     await bot.init();
     outboxAbort = new AbortController();
@@ -55,11 +48,6 @@ async function main(): Promise<void> {
       ),
       "retention",
     );
-    aiTask = trackWorker(
-      runAiDraftWorker(tickets, aiProvider, outboxAbort.signal),
-      "ai",
-    );
-
     if (config.webhookUrl) {
       webhookServer = await startWebhookServer(bot, config, async () => {
         if (
@@ -102,7 +90,7 @@ async function main(): Promise<void> {
             });
           });
         }
-        await Promise.all([outboxTask, aiTask, retentionTask, pollingTask]);
+        await Promise.all([outboxTask, retentionTask, pollingTask]);
         await pool.end();
       })().catch(() => {
         process.exitCode = 1;
@@ -117,7 +105,7 @@ async function main(): Promise<void> {
         webhookServer?.close(() => resolve()),
       );
     }
-    await Promise.all([outboxTask, aiTask, retentionTask, pollingTask]);
+    await Promise.all([outboxTask, retentionTask, pollingTask]);
     await pool.end();
     throw error;
   }

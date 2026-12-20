@@ -10,6 +10,7 @@ import type { Update } from "grammy/types";
 import type { Config } from "./config.js";
 
 const MAX_UPDATE_BYTES = 1_048_576;
+const MAX_CONCURRENT_UPDATES = 16;
 
 function hasSecret(request: IncomingMessage, expected: string): boolean {
   const header = request.headers["x-telegram-bot-api-secret-token"];
@@ -22,6 +23,17 @@ function hasSecret(request: IncomingMessage, expected: string): boolean {
 
 function readUpdate(request: IncomingMessage): Promise<Update> {
   return new Promise((resolve, reject) => {
+    const contentLength = request.headers["content-length"];
+    if (
+      contentLength &&
+      /^\d+$/.test(contentLength) &&
+      Number(contentLength) > MAX_UPDATE_BYTES
+    ) {
+      request.resume();
+      reject(new Error("payload_too_large"));
+      return;
+    }
+
     const chunks: Buffer[] = [];
     let size = 0;
     let settled = false;
@@ -80,6 +92,7 @@ async function handleRequest(
   bot: Bot,
   secret: string,
   readinessCheck: () => Promise<boolean>,
+  activeUpdates: { count: number },
 ): Promise<void> {
   const path = new URL(request.url ?? "/", "http://localhost").pathname;
   if (request.method === "GET" && path === "/live") {
@@ -104,10 +117,17 @@ async function handleRequest(
     return;
   }
   if (!hasSecret(request, secret)) {
+    request.resume();
     respond(response, 401, '{"error":"unauthorized"}');
     return;
   }
+  if (activeUpdates.count >= MAX_CONCURRENT_UPDATES) {
+    request.resume();
+    respond(response, 503, '{"error":"temporarily_unavailable"}');
+    return;
+  }
 
+  activeUpdates.count += 1;
   try {
     const update = await readUpdate(request);
     await bot.handleUpdate(update);
@@ -121,6 +141,8 @@ async function handleRequest(
         errorName: error instanceof Error ? error.name : "UnknownError",
       });
     }
+  } finally {
+    activeUpdates.count -= 1;
   }
 }
 
@@ -134,14 +156,25 @@ export async function startWebhookServer(
   if (!webhookUrl || !secret)
     throw new Error("Webhook URL and secret are required");
 
-  const server = createServer((request, response) => {
-    void handleRequest(request, response, bot, secret, readinessCheck).catch(
-      () => {
-        if (!response.headersSent)
-          respond(response, 500, '{"error":"internal_error"}');
-      },
-    );
+  const activeUpdates = { count: 0 };
+  const server = createServer({ maxHeaderSize: 8_192 }, (request, response) => {
+    void handleRequest(
+      request,
+      response,
+      bot,
+      secret,
+      readinessCheck,
+      activeUpdates,
+    ).catch(() => {
+      if (!response.headersSent)
+        respond(response, 500, '{"error":"internal_error"}');
+    });
   });
+  server.maxConnections = 64;
+  server.maxRequestsPerSocket = 100;
+  server.headersTimeout = 10_000;
+  server.requestTimeout = 15_000;
+  server.keepAliveTimeout = 5_000;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(config.port, "0.0.0.0", () => {

@@ -1,11 +1,11 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "../src/config.js";
+import { loadMigrationDatabaseConfig } from "../src/config.js";
 import { createPool } from "../src/db.js";
 import { applyMigrations, readMigrations } from "../src/migrations.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const pool = createPool(loadConfig());
+const pool = createPool(loadMigrationDatabaseConfig());
 
 try {
   const migrations = await readMigrations(
