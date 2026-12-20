@@ -233,6 +233,9 @@ describe("role-specific start menus", () => {
       ],
     ]);
     expect(sentPayloads[1]?.text).toContain("/inbox [page]");
+    expect(sentPayloads[1]?.text).toContain(
+      "/replyto 12 55 I can help with that.",
+    );
     expect(listInbox).toHaveBeenCalledWith(20, 0);
     expect(sentPayloads[2]?.text).toContain("#12");
     expect(
@@ -296,9 +299,12 @@ describe("targeted staff replies", () => {
       username: "support_bot",
     } as Bot["botInfo"];
     const messages: string[] = [];
+    const sentPayloads: Record<string, unknown>[] = [];
     bot.api.config.use(async (previous, method, payload, signal) => {
       if (method === "sendMessage") {
-        messages.push((payload as { text: string }).text);
+        const sentPayload = payload as Record<string, unknown>;
+        sentPayloads.push(sentPayload);
+        messages.push(sentPayload.text as string);
         return {
           ok: true,
           result: {
@@ -338,6 +344,15 @@ describe("targeted staff replies", () => {
     expect(messages[0]).toContain(
       "Message #55 — Requester: I need help with this order.",
     );
+    expect(
+      (
+        sentPayloads[0]?.reply_markup as {
+          inline_keyboard: { text: string; callback_data: string }[][];
+        }
+      ).inline_keyboard,
+    ).toContainEqual([
+      { text: "↩️ Reply to #55", callback_data: "ticket:reply:12:55" },
+    ]);
     expect(reply).toHaveBeenCalledWith({
       ticketId: "12",
       staffId: "999",
@@ -346,6 +361,105 @@ describe("targeted staff replies", () => {
       targetMessageId: "55",
     });
     expect(messages[1]).toContain("reply to message #55");
+  });
+
+  it("shows the ticket, message, and exact reply command when a message button is tapped", async () => {
+    const config = {
+      botToken: "123:test-token",
+      databaseUrl: "postgres://localhost/support",
+      databaseSsl: true,
+      ownerId: "999",
+      staffIds: ["999", "998"],
+      port: 3000,
+      requesterRateLimit: 5,
+      requesterRateWindowSeconds: 300,
+      ticketRetentionDays: 180,
+    } satisfies Config;
+    const getTicket = vi.fn().mockResolvedValue({
+      ticket: {
+        id: "12",
+        requester_telegram_id: "123",
+        status: "claimed",
+        assignee_telegram_id: "999",
+        created_at: new Date(),
+        updated_at: new Date(),
+      },
+      messages: [
+        {
+          id: "55",
+          ticket_id: "12",
+          sender_telegram_id: "123",
+          sender_role: "requester",
+          body: "I need help with this order.",
+          telegram_message_id: "8",
+          created_at: new Date(),
+        },
+      ],
+      events: [],
+    });
+    const bot = createSupportBot(config, {
+      getTicket,
+    } as unknown as TicketService);
+    bot.botInfo = {
+      id: 999,
+      is_bot: true,
+      first_name: "Support",
+      username: "support_bot",
+    } as Bot["botInfo"];
+    const sentTexts: string[] = [];
+    const callbackAnswers: Record<string, unknown>[] = [];
+    bot.api.config.use(async (previous, method, payload, signal) => {
+      if (method === "answerCallbackQuery") {
+        callbackAnswers.push(payload as Record<string, unknown>);
+        return { ok: true, result: true } as never;
+      }
+      if (method === "sendMessage") {
+        sentTexts.push((payload as { text: string }).text);
+        return {
+          ok: true,
+          result: {
+            message_id: 1,
+            date: 1,
+            chat: { id: 999, type: "private", first_name: "Staff" },
+          },
+        } as never;
+      }
+      return previous(method, payload, signal);
+    });
+
+    const replyButtonUpdate = (updateId: number, userId: number) =>
+      ({
+        update_id: updateId,
+        callback_query: {
+          id: `reply-callback-${updateId}`,
+          from: { id: userId, is_bot: false, first_name: "Staff" },
+          chat_instance: "private-chat",
+          data: "ticket:reply:12:55",
+          message: {
+            message_id: 10,
+            date: 1,
+            chat: { id: userId, type: "private", first_name: "Staff" },
+            from: { id: 999, is_bot: true, first_name: "Support" },
+            text: "Ticket #12",
+          },
+        },
+      }) as Update;
+
+    await bot.handleUpdate(replyButtonUpdate(3, 999));
+
+    expect(getTicket).toHaveBeenCalledWith("12");
+    expect(sentTexts[0]).toContain("Ticket ID: #12");
+    expect(sentTexts[0]).toContain("Message ID: #55");
+    expect(sentTexts[0]).toContain("I need help with this order.");
+    expect(sentTexts[0]).toContain("/replyto 12 55 Your reply here");
+
+    await bot.handleUpdate(replyButtonUpdate(4, 998));
+
+    expect(getTicket).toHaveBeenCalledTimes(2);
+    expect(sentTexts).toHaveLength(1);
+    expect(callbackAnswers[1]?.text).toBe(
+      "Only the assigned supporter can reply to this ticket.",
+    );
   });
 });
 

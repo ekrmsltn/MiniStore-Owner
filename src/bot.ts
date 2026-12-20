@@ -14,7 +14,7 @@ import {
 import type { QueueItem, TicketDetails, TicketService } from "./tickets.js";
 
 const STAFF_HELP =
-  "Support commands:\n/inbox [page] — list active tickets\n/open <id> — view messages and activity\n/claim <id> — claim an unassigned ticket\n/handover <id> <staff_telegram_id> — transfer a ticket to another supporter\n/reply <id> <message> — send a requester-facing reply\n/replyto <ticket_id> <message_id> <message> — reply to a specific requester message\n/resolve <id> — resolve your assigned ticket";
+  "Support commands:\n/inbox [page] — list active tickets\n/open <id> — view messages and activity\n/claim <id> — claim an unassigned ticket\n/handover <id> <staff_telegram_id> — transfer a ticket to another supporter\n/reply <id> <message> — send a requester-facing reply\n/replyto <ticket_id> <message_id> <message> — reply to a specific requester message shown by /open\nExample: /replyto 12 55 I can help with that.\n/resolve <id> — resolve your assigned ticket";
 const REQUESTER_HELP =
   "Send us a message and our support team will reply here. Please don't include passwords or payment details.";
 
@@ -24,6 +24,21 @@ function staffHelp(config: Config, userId: string): string {
       ? "\nOwner-only moderation:\n/block <requester_telegram_id>\n/unblock <requester_telegram_id>"
       : "";
   return `${STAFF_HELP}${ownerCommands}`;
+}
+
+function formatReplyToPrompt(
+  ticketId: string,
+  message: TicketDetails["messages"][number],
+): string {
+  return [
+    "Reply to this requester message:",
+    `Ticket ID: #${ticketId}`,
+    `Message ID: #${message.id}`,
+    `Requester: ${message.body}`,
+    "",
+    "Send this command, replacing the example reply:",
+    `/replyto ${ticketId} ${message.id} Your reply here`,
+  ].join("\n");
 }
 
 function isPrivate(ctx: Context): boolean {
@@ -102,6 +117,18 @@ function ticketKeyboard(
     hasTicketAction = true;
   }
   if (hasTicketAction) keyboard.row();
+  if (ticket.status !== "resolved" && ticket.assignee_telegram_id === staffId) {
+    for (const message of details.messages) {
+      if (message.sender_role === "requester" && message.telegram_message_id) {
+        keyboard
+          .text(
+            `↩️ Reply to #${message.id}`,
+            `ticket:reply:${ticket.id}:${message.id}`,
+          )
+          .row();
+      }
+    }
+  }
   keyboard.text("← Back to inbox", `ticket:inbox:${page}`);
   return keyboard;
 }
@@ -278,7 +305,7 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
     const reply = parseReplyTo(commandArguments(ctx));
     if (!reply) {
       await ctx.reply(
-        `Usage: /replyto <ticket_id> <message_id> <message> (message limit ${MAX_REPLY_LENGTH} characters)`,
+        `Usage: /replyto <ticket_id> <message_id> <message>\nExample: /replyto 12 55 I can help with that. Replace 12 with the ticket number and 55 with the requester message number shown by /open. Message limit: ${MAX_REPLY_LENGTH} characters.`,
       );
       return;
     }
@@ -389,6 +416,9 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
     const data = ctx.callbackQuery.data;
     const startAction = data.match(/^start:(contact|help|inbox|commands)$/);
     const claimNotification = data.match(/^claim:(\d{1,19})$/);
+    const replyToAction = data.match(
+      /^ticket:reply:([1-9]\d{0,18}):([1-9]\d{0,18})$/,
+    );
     const ticketAction = data.match(
       /^ticket:(open|claim|resolve|inbox):([1-9]\d{0,18})(?::([1-9]\d{0,4}))?$/,
     );
@@ -424,7 +454,7 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
       }
       return;
     }
-    if (!claimNotification && !ticketAction) {
+    if (!claimNotification && !ticketAction && !replyToAction) {
       await ctx.answerCallbackQuery({
         text: "This button is no longer available.",
       });
@@ -436,8 +466,47 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
       ctx.callbackQuery.message?.chat.type !== "private"
     ) {
       await ctx.answerCallbackQuery({
-        text: "Only support staff can claim tickets.",
+        text: "Only support staff can use this button.",
       });
+      return;
+    }
+    if (replyToAction) {
+      const ticketId = parseTicketId(replyToAction[1] ?? "");
+      const messageId = parseTicketId(replyToAction[2] ?? "");
+      if (!ticketId || !messageId) {
+        await ctx.answerCallbackQuery({ text: "Invalid reply target." });
+        return;
+      }
+      const details = await tickets.getTicket(ticketId);
+      if (!details) {
+        await ctx.answerCallbackQuery({
+          text: "This ticket no longer exists.",
+        });
+        return;
+      }
+      const message = details.messages.find(
+        (candidate) => candidate.id === messageId,
+      );
+      if (
+        !message ||
+        message.sender_role !== "requester" ||
+        !message.telegram_message_id
+      ) {
+        await ctx.answerCallbackQuery({ text: "This message is unavailable." });
+        return;
+      }
+      if (details.ticket.status === "resolved") {
+        await ctx.answerCallbackQuery({ text: "This ticket is resolved." });
+        return;
+      }
+      if (details.ticket.assignee_telegram_id !== userId) {
+        await ctx.answerCallbackQuery({
+          text: "Only the assigned supporter can reply to this ticket.",
+        });
+        return;
+      }
+      await ctx.answerCallbackQuery();
+      await ctx.reply(formatReplyToPrompt(ticketId, message));
       return;
     }
     if (ticketAction?.[1] === "inbox") {
