@@ -4,7 +4,7 @@ MiniStore-Owner is an independent grammY/TypeScript process. PostgreSQL in the `
 
 ## Runtime components
 
-`src/main.ts` validates configuration, creates the PostgreSQL pool, verifies that required schema objects exist, builds the ticket service and bot, starts the background workers, and selects exactly one Telegram transport:
+`src/main.ts` validates configuration, creates the PostgreSQL pool, applies the idempotent `database/schema.sql` snapshot inside a transaction, verifies the schema, builds the ticket service and bot, starts the background workers, and selects exactly one Telegram transport:
 
 - `src/bot.ts` handles Telegram updates and validates command access before calling the ticket service.
 - `src/tickets.ts` performs the domain operations and groups related writes in database transactions.
@@ -37,4 +37,4 @@ Incoming polling updates and outgoing Telegram deliveries use separate persisted
 
 ## Startup and shutdown
 
-Startup fails if required configuration or database schema checks fail. On `SIGINT`/`SIGTERM`, the process aborts worker waits, closes the webhook server if present, waits for tasks to finish, and closes the database pool.
+Startup fails if required configuration, database role checks, schema initialization, or readiness checks fail. On `SIGINT`/`SIGTERM`, the process aborts worker waits, closes the webhook server if present, waits for tasks to finish, and closes the database pool.

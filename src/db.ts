@@ -1,6 +1,8 @@
 import { Pool, type PoolClient, type PoolConfig } from "pg";
 import type { Config } from "./config.js";
 
+const SCHEMA_INITIALIZATION_LOCK_ID = 741_285_201;
+
 function getDatabaseUrlWithoutSslOverrides(connectionString: string): string {
   const url = new URL(connectionString);
   for (const key of [...url.searchParams.keys()]) {
@@ -51,48 +53,13 @@ export async function inTransaction<T>(
   }
 }
 
-export async function assertRuntimeRoleSafe(pool: Pool): Promise<void> {
+export async function assertDatabaseRoleSafe(pool: Pool): Promise<void> {
   const role = await pool.query<{ unsafe: boolean }>(`
     SELECT (
       runtime.rolsuper
       OR runtime.rolcreaterole
       OR runtime.rolcreatedb
       OR runtime.rolbypassrls
-      OR has_database_privilege(runtime.oid, current_database(), 'CREATE')
-      OR EXISTS (
-        SELECT 1
-        FROM pg_namespace AS support_schema
-        WHERE support_schema.nspname = 'owner_support'
-          AND (
-            support_schema.nspowner = runtime.oid
-            OR has_schema_privilege(runtime.oid, support_schema.oid, 'CREATE')
-            OR pg_has_role(runtime.oid, support_schema.nspowner, 'MEMBER')
-          )
-      )
-      OR EXISTS (
-        SELECT 1
-        FROM pg_class AS relation
-        JOIN pg_namespace AS object_schema
-          ON object_schema.oid = relation.relnamespace
-        WHERE object_schema.nspname = 'owner_support'
-          AND relation.relowner = runtime.oid
-      )
-      OR EXISTS (
-        SELECT 1
-        FROM pg_proc AS routine
-        JOIN pg_namespace AS object_schema
-          ON object_schema.oid = routine.pronamespace
-        WHERE object_schema.nspname = 'owner_support'
-          AND routine.proowner = runtime.oid
-      )
-      OR EXISTS (
-        SELECT 1
-        FROM pg_type AS data_type
-        JOIN pg_namespace AS object_schema
-          ON object_schema.oid = data_type.typnamespace
-        WHERE object_schema.nspname = 'owner_support'
-          AND data_type.typowner = runtime.oid
-      )
       OR EXISTS (
         SELECT 1
         FROM pg_namespace AS other_schema
@@ -130,7 +97,7 @@ export async function assertRuntimeRoleSafe(pool: Pool): Promise<void> {
   `);
   if (role.rows[0]?.unsafe) {
     throw new Error(
-      "Runtime database role must be non-privileged, must not own or create database objects, and must not access unrelated application schemas",
+      "Database role must be non-privileged and must not access unrelated application schemas",
     );
   }
 }
@@ -193,8 +160,47 @@ async function assertRuntimePermissions(pool: Pool): Promise<void> {
   }
 }
 
-export async function assertSchemaReady(pool: Pool): Promise<void> {
-  await assertRuntimeRoleSafe(pool);
+async function assertSchemaContentsReady(pool: Pool): Promise<void> {
   await assertRequiredSchema(pool);
   await assertRuntimePermissions(pool);
+}
+
+export async function assertSchemaReady(pool: Pool): Promise<void> {
+  await assertDatabaseRoleSafe(pool);
+  await assertSchemaContentsReady(pool);
+}
+
+export async function initializeSchema(
+  pool: Pool,
+  schema: string,
+): Promise<void> {
+  await assertDatabaseRoleSafe(pool);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock($1)", [
+      SCHEMA_INITIALIZATION_LOCK_ID,
+    ]);
+    await client.query(schema);
+    const result = await client.query<{ version: number | string | null }>(
+      "SELECT MAX(version) AS version FROM owner_support.schema_migrations",
+    );
+    if (Number(result.rows[0]?.version) !== 1) {
+      throw new Error("Unsupported PostgreSQL schema version");
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch (rollbackError) {
+      throw new AggregateError(
+        [error, rollbackError],
+        "PostgreSQL schema initialization and rollback both failed",
+      );
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+  await assertSchemaContentsReady(pool);
 }

@@ -12,6 +12,19 @@ import type { Config } from "./config.js";
 const MAX_UPDATE_BYTES = 1_048_576;
 const MAX_CONCURRENT_UPDATES = 16;
 
+class UpdateProcessingQueue {
+  private tail: Promise<void> = Promise.resolve();
+
+  enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.tail.then(operation);
+    this.tail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+}
+
 function hasSecret(request: IncomingMessage, expected: string): boolean {
   const header = request.headers["x-telegram-bot-api-secret-token"];
   const supplied = Array.isArray(header) ? header[0] : header;
@@ -93,6 +106,7 @@ async function handleRequest(
   secret: string,
   readinessCheck: () => Promise<boolean>,
   activeUpdates: { count: number },
+  updateQueue: UpdateProcessingQueue,
 ): Promise<void> {
   const path = new URL(request.url ?? "/", "http://localhost").pathname;
   if (request.method === "GET" && path === "/live") {
@@ -129,8 +143,10 @@ async function handleRequest(
 
   activeUpdates.count += 1;
   try {
-    const update = await readUpdate(request);
-    await bot.handleUpdate(update);
+    await updateQueue.enqueue(async () => {
+      const update = await readUpdate(request);
+      await bot.handleUpdate(update);
+    });
     respond(response, 200, '{"ok":true}');
   } catch (error) {
     const errorCode = error instanceof Error ? error.message : "update_failed";
@@ -157,6 +173,7 @@ export async function startWebhookServer(
     throw new Error("Webhook URL and secret are required");
 
   const activeUpdates = { count: 0 };
+  const updateQueue = new UpdateProcessingQueue();
   const server = createServer({ maxHeaderSize: 8_192 }, (request, response) => {
     void handleRequest(
       request,
@@ -165,6 +182,7 @@ export async function startWebhookServer(
       secret,
       readinessCheck,
       activeUpdates,
+      updateQueue,
     ).catch(() => {
       if (!response.headersSent)
         respond(response, 500, '{"error":"internal_error"}');

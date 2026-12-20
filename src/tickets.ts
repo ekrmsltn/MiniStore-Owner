@@ -326,6 +326,23 @@ export class TicketService {
           `Ticket #${ticket.id} has been assigned to you. Use /open ${ticket.id} to review it.`,
         ],
       );
+      if (
+        input.staffId === input.ownerId &&
+        ticket.assignee_telegram_id &&
+        ticket.assignee_telegram_id !== input.targetStaffId
+      ) {
+        await client.query(
+          `INSERT INTO owner_support.outbox
+             (dedupe_key, ticket_id, recipient_telegram_id, kind, body)
+           VALUES ($1, $2, $3, 'staff_notification', $4)`,
+          [
+            `handover-former:${ticket.id}:${randomUUID()}`,
+            ticket.id,
+            ticket.assignee_telegram_id,
+            `Ticket #${ticket.id} was handed over by the owner and is no longer assigned to you.`,
+          ],
+        );
+      }
       return { result: "handed_over" };
     });
   }
@@ -507,9 +524,12 @@ export class TicketService {
   async resolve(ticketId: string, staffId: string): Promise<ResolveResult> {
     return inTransaction(this.pool, async (client) => {
       const current = await client.query<
-        Pick<TicketRow, "status" | "assignee_telegram_id">
+        Pick<
+          TicketRow,
+          "status" | "assignee_telegram_id" | "requester_telegram_id"
+        >
       >(
-        "SELECT status, assignee_telegram_id FROM owner_support.tickets WHERE id = $1 FOR UPDATE",
+        "SELECT status, assignee_telegram_id, requester_telegram_id FROM owner_support.tickets WHERE id = $1 FOR UPDATE",
         [ticketId],
       );
       const ticket = current.rows[0];
@@ -527,8 +547,20 @@ export class TicketService {
       await client.query(
         `INSERT INTO owner_support.ticket_events
            (ticket_id, actor_telegram_id, event_type, from_assignee_telegram_id)
-         VALUES ($1, $2, 'resolved', $2)`,
+        VALUES ($1, $2, 'resolved', $2)`,
         [ticketId, staffId],
+      );
+      await client.query(
+        `INSERT INTO owner_support.outbox
+           (dedupe_key, ticket_id, recipient_telegram_id, kind, body)
+         VALUES ($1, $2, $3, 'requester_reply', $4)
+         ON CONFLICT (dedupe_key) DO NOTHING`,
+        [
+          `resolved:${ticketId}`,
+          ticketId,
+          ticket.requester_telegram_id,
+          "Your support request has been marked resolved. If you still need help, send a new message to start another ticket.",
+        ],
       );
       return { result: "resolved" };
     });
@@ -559,11 +591,18 @@ export class TicketService {
     const ticket = ticketResult.rows[0];
     if (!ticket) return null;
     const messageResult = await this.pool.query<MessageRow>(
-      `SELECT id, ticket_id, sender_telegram_id, sender_role, body, created_at
-       FROM owner_support.messages
-       WHERE ticket_id = $1
-       ORDER BY created_at DESC, id DESC
-       LIMIT 20`,
+      `SELECT recent.id, recent.ticket_id, recent.sender_telegram_id,
+              recent.sender_role, recent.body, recent.created_at
+       FROM (
+         SELECT id, ticket_id, sender_telegram_id, sender_role, body,
+                telegram_update_id, created_at
+         FROM owner_support.messages
+         WHERE ticket_id = $1
+         ORDER BY telegram_update_id DESC NULLS LAST, created_at DESC, id DESC
+         LIMIT 20
+       ) AS recent
+       ORDER BY recent.telegram_update_id ASC NULLS FIRST,
+                recent.created_at ASC, recent.id ASC`,
       [ticketId],
     );
     const eventResult = await this.pool.query<TicketEventRow>(
@@ -577,7 +616,7 @@ export class TicketService {
     );
     return {
       ticket,
-      messages: messageResult.rows.reverse(),
+      messages: messageResult.rows,
       events: eventResult.rows.reverse(),
     };
   }

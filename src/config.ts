@@ -47,23 +47,14 @@ function readDatabaseSsl(): boolean {
   throw new Error("DATABASE_SSL must be true or false");
 }
 
-export function loadDatabaseConfig(
-  databaseUrl = required("DATABASE_URL"),
-): Pick<Config, "databaseUrl" | "databaseSsl"> {
-  return { databaseUrl, databaseSsl: readDatabaseSsl() };
-}
-
-export function loadMigrationDatabaseConfig(): Pick<
+export function loadDatabaseConfig(): Pick<
   Config,
   "databaseUrl" | "databaseSsl"
 > {
-  const migrationDatabaseUrl = process.env.MIGRATION_DATABASE_URL?.trim();
-  if (!migrationDatabaseUrl) {
-    throw new Error(
-      "MIGRATION_DATABASE_URL is required for schema migrations; do not use the runtime database role",
-    );
-  }
-  return loadDatabaseConfig(migrationDatabaseUrl);
+  return {
+    databaseUrl: required("DATABASE_URL"),
+    databaseSsl: readDatabaseSsl(),
+  };
 }
 
 function readPort(): number {
@@ -95,11 +86,6 @@ function readPositiveInteger(
 }
 
 export function loadConfig(): Config {
-  if (process.env.MIGRATION_DATABASE_URL?.trim()) {
-    throw new Error(
-      "MIGRATION_DATABASE_URL must only be set for the one-off db:migrate command",
-    );
-  }
   const ownerId = telegramId(required("OWNER_ID"), "OWNER_ID");
   const staffIds = new Set([ownerId]);
   const configuredStaff = process.env.SUPPORTER_IDS?.trim();

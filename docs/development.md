@@ -10,10 +10,10 @@ npm test
 npm run build
 npm run format:check
 npm run security:audit
-npm run db:migrate
+npm run db:init
 ```
 
-`npm run dev`, `npm run start`, and `npm run db:migrate` load `.env`. Production startup uses compiled output under `dist/` and verifies the already-migrated schema before accepting updates. Run `npm run db:migrate` separately with `MIGRATION_DATABASE_URL` before first startup and after schema changes; never give that credential to the bot service. Unit tests should use test configuration and must not use live credentials or a production database.
+`npm run dev`, `npm run start`, and `npm run db:init` load `.env`. Production startup uses compiled output under `dist/` and initializes `database/schema.sql` using `DATABASE_URL` before accepting updates. `npm run db:init` is an optional manual preflight and uses the same database URL. Unit tests should use test configuration and must not use live credentials or a production database.
 
 ## Test areas
 
@@ -26,10 +26,10 @@ npm run db:migrate
 | `tests/outbox.test.ts`                                | Persisted message delivery and retry behavior.                                                      |
 | `tests/polling.test.ts`, `tests/update-queue.test.ts` | Durable polling behavior, update ordering, and queue leasing/retries.                               |
 | `tests/webhook.test.ts`                               | Webhook validation, payload handling, and health endpoints.                                         |
-| `tests/migrations.test.ts`                            | Migration ordering, transactional application, and checksum protection.                             |
+| `tests/db.test.ts`                                    | TLS configuration, role/schema readiness, and transactional schema initialization.                  |
 
-These tests do not replace integration testing against an authorized disposable PostgreSQL instance. Do not validate migrations against the live Supabase database without explicit authorization.
+These tests do not replace integration testing against an authorized disposable PostgreSQL instance. Do not run schema initialization against the live Supabase database during local validation.
 
 ## Code and documentation changes
 
-Keep database writes and authorization checks in `TicketService`, keep Telegram-facing handlers in `bot.ts`, and follow the existing module boundaries described in [Architecture](architecture.md). When a behavior changes, add/update a focused regression test and update the applicable guide plus the root README if the quick-start or command reference changes. Add a new numbered SQL migration for schema changes; do not modify migrations already applied to a database.
+Keep database writes and authorization checks in `TicketService`, keep Telegram-facing handlers in `bot.ts`, and follow the existing module boundaries described in [Architecture](architecture.md). When a behavior changes, add/update a focused regression test and update the applicable guide plus the root README if the quick-start or command reference changes. Keep `database/schema.sql` as the complete idempotent schema snapshot and update schema-version checks when changing its version.

@@ -203,6 +203,55 @@ describe("ticket service input and inbox queries", () => {
     expect(query.mock.calls.at(-1)?.[0]).toBe("COMMIT");
   });
 
+  it("notifies the previous assignee when the owner hands over a ticket", async () => {
+    const query = vi.fn(async (statement: string) => {
+      if (
+        statement.includes(
+          "FROM owner_support.tickets WHERE id = $1 FOR UPDATE",
+        )
+      ) {
+        return {
+          rows: [
+            {
+              id: "9",
+              requester_telegram_id: "400",
+              status: "claimed",
+              assignee_telegram_id: "200",
+              created_at: new Date(),
+              updated_at: new Date(),
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    });
+    const tickets = new TicketService({
+      connect: vi.fn().mockResolvedValue({ query, release: vi.fn() }),
+    } as unknown as Pool);
+
+    await expect(
+      tickets.handover({
+        ticketId: "9",
+        staffId: "100",
+        targetStaffId: "300",
+        ownerId: "100",
+        staffIds: ["100", "200", "300"],
+      }),
+    ).resolves.toEqual({ result: "handed_over" });
+
+    const notices = query.mock.calls.filter(([statement]) =>
+      statement.includes("INSERT INTO owner_support.outbox"),
+    );
+    expect(notices.map(([, values]) => (values as string[])[2])).toEqual([
+      "300",
+      "200",
+    ]);
+    expect((notices[1]?.[1] as string[])[3]).toContain(
+      "no longer assigned to you",
+    );
+    expect(query.mock.calls.at(-1)?.[0]).toBe("COMMIT");
+  });
+
   it("rejects handover by a non-assignee and non-owner without changing assignment", async () => {
     const query = vi.fn(async (statement: string) => {
       if (
@@ -243,6 +292,45 @@ describe("ticket service input and inbox queries", () => {
         statement.includes("UPDATE owner_support.tickets"),
       ),
     ).toBe(false);
+  });
+
+  it("queues a requester notice in the same transaction when a ticket is resolved", async () => {
+    const query = vi.fn(async (statement: string) => {
+      if (
+        statement.includes(
+          "SELECT status, assignee_telegram_id, requester_telegram_id",
+        )
+      ) {
+        return {
+          rows: [
+            {
+              status: "claimed",
+              assignee_telegram_id: "200",
+              requester_telegram_id: "400",
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    });
+    const tickets = new TicketService({
+      connect: vi.fn().mockResolvedValue({ query, release: vi.fn() }),
+    } as unknown as Pool);
+
+    await expect(tickets.resolve("9", "200")).resolves.toEqual({
+      result: "resolved",
+    });
+
+    const notice = query.mock.calls.find(([statement]) =>
+      statement.includes("INSERT INTO owner_support.outbox"),
+    );
+    expect(notice?.[1]).toEqual([
+      "resolved:9",
+      "9",
+      "400",
+      expect.stringContaining("marked resolved"),
+    ]);
+    expect(query.mock.calls.at(-1)?.[0]).toBe("COMMIT");
   });
 
   it("serializes requester blocking with incoming messages", async () => {
@@ -339,5 +427,61 @@ describe("ticket service input and inbox queries", () => {
     await expect(
       tickets.deleteExpiredRequesterModerationEvents(0),
     ).rejects.toThrow(RangeError);
+  });
+
+  it("loads recent ticket messages in Telegram update order", async () => {
+    const queries: string[] = [];
+    const query = vi.fn(async (statement: string) => {
+      queries.push(statement);
+      if (statement.includes("FROM owner_support.tickets WHERE id = $1")) {
+        return {
+          rows: [
+            {
+              id: "9",
+              requester_telegram_id: "400",
+              status: "open",
+              assignee_telegram_id: null,
+              created_at: new Date(),
+              updated_at: new Date(),
+            },
+          ],
+        };
+      }
+      if (statement.includes("FROM owner_support.messages")) {
+        return {
+          rows: [
+            {
+              id: "10",
+              ticket_id: "9",
+              sender_telegram_id: "400",
+              sender_role: "requester",
+              body: "first",
+              created_at: new Date(),
+            },
+            {
+              id: "11",
+              ticket_id: "9",
+              sender_telegram_id: "400",
+              sender_role: "requester",
+              body: "second",
+              created_at: new Date(),
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    });
+    const tickets = new TicketService({ query } as unknown as Pool);
+
+    const details = await tickets.getTicket("9");
+
+    expect(details?.messages.map((message) => message.body)).toEqual([
+      "first",
+      "second",
+    ]);
+    expect(queries[1]).toContain(
+      "ORDER BY recent.telegram_update_id ASC NULLS FIRST",
+    );
+    expect(queries[1]).toContain("ORDER BY telegram_update_id DESC NULLS LAST");
   });
 });

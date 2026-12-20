@@ -1,6 +1,9 @@
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createSupportBot } from "./bot.js";
 import { loadConfig } from "./config.js";
-import { assertSchemaReady, createPool } from "./db.js";
+import { createPool, initializeSchema } from "./db.js";
 import { runOutbox } from "./outbox.js";
 import { runLongPolling } from "./polling.js";
 import { runTicketRetentionWorker } from "./retention-worker.js";
@@ -30,7 +33,12 @@ async function main(): Promise<void> {
   };
 
   try {
-    await assertSchemaReady(pool);
+    const projectRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
+    const schema = await readFile(
+      resolve(projectRoot, "database/schema.sql"),
+      "utf8",
+    );
+    await initializeSchema(pool, schema);
     const tickets = new TicketService(pool);
     const inboundUpdates = new InboundUpdateQueue(pool);
     bot = createSupportBot(config, tickets);

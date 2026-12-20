@@ -87,7 +87,7 @@ describe("webhook server", () => {
     expect(handleUpdate).toHaveBeenCalledTimes(2);
   });
 
-  it("rejects excess concurrent webhook updates with a retryable response", async () => {
+  it("serializes webhook updates and rejects excess queued updates retryably", async () => {
     const bot = new Bot("123:test-token");
     vi.spyOn(bot.api, "setWebhook").mockResolvedValue(true);
     let releaseUpdate!: () => void;
@@ -116,8 +116,9 @@ describe("webhook server", () => {
       }),
     );
 
-    await vi.waitFor(() => expect(handleUpdate).toHaveBeenCalledTimes(16));
+    await vi.waitFor(() => expect(handleUpdate).toHaveBeenCalledOnce());
     await vi.waitFor(() => expect(statuses).toContain(503));
+    expect(handleUpdate).toHaveBeenCalledTimes(1);
     releaseUpdate();
     const completed = await Promise.all(responses);
 

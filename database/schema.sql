@@ -1,5 +1,3 @@
-BEGIN;
-
 CREATE SCHEMA IF NOT EXISTS owner_support;
 
 CREATE TABLE IF NOT EXISTS owner_support.tickets (
@@ -33,6 +31,10 @@ CREATE TABLE IF NOT EXISTS owner_support.messages (
 
 CREATE INDEX IF NOT EXISTS messages_ticket_order
   ON owner_support.messages (ticket_id, created_at, id);
+
+CREATE INDEX IF NOT EXISTS messages_ticket_update_order
+  ON owner_support.messages
+    (ticket_id, telegram_update_id DESC NULLS LAST, created_at DESC, id DESC);
 
 CREATE INDEX IF NOT EXISTS messages_requester_rate_limit
   ON owner_support.messages (sender_telegram_id, created_at)
@@ -115,9 +117,9 @@ CREATE INDEX IF NOT EXISTS requester_moderation_events_order
 
 CREATE TABLE IF NOT EXISTS owner_support.schema_migrations (
   version integer PRIMARY KEY,
-  name text NOT NULL,
-  checksum text NOT NULL,
   applied_at timestamptz NOT NULL DEFAULT now()
 );
 
-COMMIT;
+INSERT INTO owner_support.schema_migrations (version)
+VALUES (1)
+ON CONFLICT (version) DO NOTHING;

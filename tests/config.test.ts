@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadConfig, loadMigrationDatabaseConfig } from "../src/config.js";
+import { loadConfig, loadDatabaseConfig } from "../src/config.js";
 
 const baseEnvironment = {
   BOT_TOKEN: "123456:example-token",
@@ -52,31 +52,11 @@ describe("support bot configuration", () => {
     expect(loadConfig()).not.toHaveProperty("ai");
   });
 
-  it("requires a separate URL for database migrations", () => {
-    vi.stubEnv("MIGRATION_DATABASE_URL", "");
-    expect(() => loadMigrationDatabaseConfig()).toThrow(
-      /MIGRATION_DATABASE_URL is required/,
-    );
-
-    vi.stubEnv(
-      "MIGRATION_DATABASE_URL",
-      "postgresql://migrator:password@localhost:5432/support",
-    );
-    expect(loadMigrationDatabaseConfig()).toEqual({
-      databaseUrl: "postgresql://migrator:password@localhost:5432/support",
+  it("uses DATABASE_URL for runtime startup and schema initialization", () => {
+    expect(loadDatabaseConfig()).toEqual({
+      databaseUrl: "postgresql://user:password@localhost:5432/support",
       databaseSsl: true,
     });
-  });
-
-  it("refuses to load the runtime config when the migration credential is set", () => {
-    vi.stubEnv(
-      "MIGRATION_DATABASE_URL",
-      "postgresql://migrator:password@localhost:5432/support",
-    );
-
-    expect(() => loadConfig()).toThrow(
-      /MIGRATION_DATABASE_URL must only be set for the one-off db:migrate command/,
-    );
   });
 
   it("does not allow disabling verified database TLS in production", () => {
