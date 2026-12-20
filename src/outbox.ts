@@ -1,0 +1,84 @@
+import { InlineKeyboard, type Bot } from "grammy";
+import { retryDelayMs } from "./domain.js";
+import type { TicketService } from "./tickets.js";
+
+function safeErrorCode(error: unknown): string {
+  if (typeof error === "object" && error !== null && "error_code" in error) {
+    return `telegram_${String(error.error_code)}`;
+  }
+  return error instanceof Error ? error.name : "delivery_error";
+}
+
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(finish, ms);
+    function finish(): void {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    }
+    signal.addEventListener("abort", finish, { once: true });
+  });
+}
+
+export async function runOutbox(
+  bot: Bot,
+  tickets: TicketService,
+  signal: AbortSignal,
+): Promise<void> {
+  while (!signal.aborted) {
+    let item;
+    try {
+      item = await tickets.claimOutboxItem();
+    } catch (error) {
+      console.error("Outbox polling failed", {
+        errorCode: safeErrorCode(error),
+      });
+      await wait(5_000, signal);
+      continue;
+    }
+
+    if (!item) {
+      await wait(1_000, signal);
+      continue;
+    }
+
+    try {
+      if (item.kind === "staff_notification") {
+        const keyboard = new InlineKeyboard().text(
+          "Claim ticket",
+          `claim:${item.ticket_id}`,
+        );
+        await bot.api.sendMessage(item.recipient_telegram_id, item.body, {
+          reply_markup: keyboard,
+        });
+      } else {
+        await bot.api.sendMessage(
+          item.recipient_telegram_id,
+          `Support reply for ticket #${item.ticket_id}:\n\n${item.body}`,
+        );
+      }
+      await tickets.markOutboxDelivered(item);
+    } catch (error) {
+      const errorCode = safeErrorCode(error);
+      try {
+        await tickets.retryOutbox(item, errorCode, retryDelayMs(item.attempts));
+      } catch (retryError) {
+        console.error("Outbox retry could not be recorded", {
+          outboxId: item.id,
+          errorCode: safeErrorCode(retryError),
+        });
+      }
+      console.error("Outbox delivery failed; it will be retried", {
+        outboxId: item.id,
+        ticketId: item.ticket_id,
+        attempt: item.attempts,
+        errorCode,
+      });
+    }
+  }
+}

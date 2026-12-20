@@ -1,0 +1,50 @@
+import type { TicketService } from "./tickets.js";
+
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(finish, ms);
+    function finish(): void {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    }
+    signal.addEventListener("abort", finish, { once: true });
+  });
+}
+
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.name : "UnknownError";
+}
+
+export async function runTicketRetentionWorker(
+  tickets: TicketService,
+  retentionDays: number,
+  signal: AbortSignal,
+  intervalMs = 24 * 60 * 60 * 1000,
+): Promise<void> {
+  while (!signal.aborted) {
+    try {
+      const deleted = await tickets.deleteExpiredResolvedTickets(retentionDays);
+      const deletedModerationEvents =
+        await tickets.deleteExpiredRequesterModerationEvents(retentionDays);
+      if (deleted > 0 || deletedModerationEvents > 0) {
+        console.info("Expired support data was removed", {
+          deleted,
+          deletedModerationEvents,
+          retentionDays,
+        });
+      }
+    } catch (error) {
+      console.error("Ticket-retention cleanup failed", {
+        errorName: errorName(error),
+      });
+      await wait(5 * 60 * 1000, signal);
+      continue;
+    }
+    await wait(intervalMs, signal);
+  }
+}
