@@ -1,0 +1,11 @@
+services:
+  owner-support:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    init: true
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:${PORT:-3000}"

@@ -1,0 +1,9 @@
+.env*
+.git
+.idea
+coverage
+dist
+docs
+node_modules
+tests
+*.log

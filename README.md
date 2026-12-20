@@ -14,6 +14,7 @@ Requesters can send text messages in a private chat; authorized support staff cl
 - [Database and migrations](docs/database.md) — isolated schema, table roles, and safe migration procedure.
 - [Runtime reliability](docs/reliability.md) — polling, webhook, outbox, retries, health checks, and shutdown.
 - [Operations and privacy](docs/operations.md) — deployment checklist, retention, privacy, and monitoring.
+- [Docker and Render deployment](docs/deployment.md) — container builds, `.env` handling, migrations, and Render polling/webhook setup.
 - [Development and tests](docs/development.md) — local commands, test coverage, and contribution notes.
 
 ## Configure
@@ -31,6 +32,8 @@ Requesters can send text messages in a private chat; authorized support staff cl
    ```
 
    Without `WEBHOOK_URL`, the bot uses Telegram long polling. For a hosted service, configure `WEBHOOK_URL=https://your-host/telegram/webhook`, a strong random `WEBHOOK_SECRET`, and `PORT`; the endpoint validates Telegram's secret-token header and only returns success after update handling finishes. In webhook mode, `/live` reports process liveness while `/health` returns success only when PostgreSQL and background workers are ready.
+
+Docker is an optional deployment path; local Node development above is unchanged. For Compose, copy `.env.example` to `.env` and use `docker compose up --build`. For Render, deploy the root `Dockerfile` as a Background Worker for polling or a Web Service for webhook mode, then import the local `.env` values into the Render Dashboard. See [Docker and Render deployment](docs/deployment.md) for migrations, secret handling, and remote Docker hosts.
 
 ## Staff commands
 
@@ -67,7 +70,7 @@ npm run format:check
 
 ## Production setup checklist
 
-- In your hosting provider, create one always-on Node service for this bot and configure the required environment variables from `.env.example` as secrets/settings. For webhook mode, use a public HTTPS URL ending in `/telegram/webhook` and set a strong `WEBHOOK_SECRET`; for polling mode, leave `WEBHOOK_URL` empty. Do not run polling and webhook consumers simultaneously for the same bot token.
+- In your hosting provider, create one always-on service for this bot and configure the required environment variables from `.env.example` as secrets/settings. For Render Docker deployment, use a Background Worker for polling or a Web Service for webhook mode; see [Docker and Render deployment](docs/deployment.md). For webhook mode, use a public HTTPS URL ending in `/telegram/webhook` and set a strong `WEBHOOK_SECRET`; for polling mode, leave `WEBHOOK_URL` empty. Do not run polling and webhook consumers simultaneously for the same bot token.
 - Keep `DATABASE_URL` restricted to the required Supabase database access and use TLS verification (`DATABASE_SSL=true`). If the CA is not in Node's trust store, mount the certificate as a secret file and set `NODE_EXTRA_CA_CERTS` to its absolute path before Node starts.
 - Review `database/schema.sql`, then run `npm run db:migrate` once for the Owner bot. This creates/updates only objects in `owner_support`; it does not migrate or modify MiniStore's tables. Back up the database before production migrations.
 - Start the bot, verify `/live` and ready `/health` responses when using webhook mode, send `/start` from every staff account, then test a request, claim, handover, staff reply, resolution, rate limit, and AI-provider failure using test accounts. Confirm the outbox retries when a staff member has not started the bot.

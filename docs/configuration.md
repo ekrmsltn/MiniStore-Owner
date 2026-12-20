@@ -1,6 +1,6 @@
 # Configuration
 
-Copy [`.env.example`](../.env.example) to `.env` and set the required values. The `dev`, `start`, and `db:migrate` npm scripts load `.env` before starting Node. Keep `.env`, provider credentials, and CA certificate files out of Git.
+Copy [`.env.example`](../.env.example) to `.env` and set the required values. The `dev`, `start`, and `db:migrate` npm scripts load `.env` before starting Node. Docker Compose passes the same file to the container at runtime; it is excluded from the image. Render does not read a repository `.env` file automatically: import the local file into the Render Dashboard or configure the values there. Keep `.env`, provider credentials, and CA certificate files out of Git. See [Docker and Render deployment](deployment.md) for commands and details.
 
 ## Environment variables
 

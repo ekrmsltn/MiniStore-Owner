@@ -4,7 +4,7 @@ This is a private support service that stores requester identifiers and message 
 
 ## Production setup checklist
 
-1. Create a dedicated, always-on Node service for this repository and a dedicated Telegram bot token.
+1. Create a dedicated, always-on service for this repository and a dedicated Telegram bot token. For Render, use a Docker Background Worker for polling or a Docker Web Service for webhook mode; see [Docker and Render deployment](deployment.md).
 2. Set required secrets/settings from [Configuration](configuration.md). Never commit `.env`, provider credentials, or certificates.
 3. Use the existing Supabase PostgreSQL database only with the `owner_support` schema and TLS verification enabled. Mount any required CA as a secret file and configure `NODE_EXTRA_CA_CERTS` before Node starts.
 4. Review the versioned SQL migrations, back up the target database, and run `npm run db:migrate` only after confirming the database URL. No migration should be run on a live database without explicit approval.
