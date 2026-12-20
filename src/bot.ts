@@ -1,4 +1,4 @@
-import { Bot, type Context } from "grammy";
+import { Bot, InlineKeyboard, type Context } from "grammy";
 import type { Config } from "./config.js";
 import {
   formatTicketStatus,
@@ -65,8 +65,57 @@ function formatQueue(items: QueueItem[], page: number): string {
       : "unclaimed";
     return `#${item.id} — ${statusLabel(item)}; ${assigned}; requester ${item.requester_telegram_id}`;
   });
-  const nextPage = items.length === 20 ? `\nNext page: /inbox ${page + 1}` : "";
-  return `Active tickets (page ${page}; oldest first):\n${lines.join("\n")}${nextPage}`;
+  return `Active tickets (page ${page}; oldest first):\n${lines.join("\n")}\n\nChoose a ticket below:`;
+}
+
+function queueKeyboard(items: QueueItem[], page: number): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  items.forEach((item, index) => {
+    keyboard.text(`Open #${item.id}`, `ticket:open:${item.id}:${page}`);
+    if (item.status === "open" && !item.assignee_telegram_id) {
+      keyboard.text("Claim", `ticket:claim:${item.id}:${page}`);
+    }
+    if (index < items.length - 1) keyboard.row();
+  });
+  if (items.length > 0 && (page > 1 || items.length === 20)) keyboard.row();
+  if (page > 1) keyboard.text("← Previous", `ticket:inbox:${page - 1}`);
+  if (items.length === 20) {
+    keyboard.text("Next →", `ticket:inbox:${page + 1}`);
+  }
+  return keyboard;
+}
+
+function ticketKeyboard(
+  details: TicketDetails,
+  page: number,
+  staffId: string,
+): InlineKeyboard {
+  const { ticket } = details;
+  const keyboard = new InlineKeyboard();
+  let hasTicketAction = false;
+  if (ticket.status === "open" && !ticket.assignee_telegram_id) {
+    keyboard.text("Claim ticket", `ticket:claim:${ticket.id}:${page}`);
+    hasTicketAction = true;
+  }
+  if (ticket.status !== "resolved" && ticket.assignee_telegram_id === staffId) {
+    keyboard.text("Resolve ticket", `ticket:resolve:${ticket.id}:${page}`);
+    hasTicketAction = true;
+  }
+  if (hasTicketAction) keyboard.row();
+  keyboard.text("← Back to inbox", `ticket:inbox:${page}`);
+  return keyboard;
+}
+
+function requesterStartKeyboard(): InlineKeyboard {
+  return new InlineKeyboard()
+    .text("💬 Contact support", "start:contact")
+    .text("ℹ️ Help", "start:help");
+}
+
+function staffStartKeyboard(): InlineKeyboard {
+  return new InlineKeyboard()
+    .text("📥 Open inbox", "start:inbox")
+    .text("❓ Commands", "start:commands");
 }
 
 function formatTicket(details: TicketDetails): string {
@@ -120,10 +169,14 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
     const userId = ctx.from?.id.toString();
     if (!userId) return;
     if (isStaff(userId, config.staffIds)) {
-      await ctx.reply(`Support inbox ready.\n\n${staffHelp(config, userId)}`);
+      await ctx.reply("Support inbox ready.", {
+        reply_markup: staffStartKeyboard(),
+      });
       return;
     }
-    await ctx.reply(`Hi! ${REQUESTER_HELP}`);
+    await ctx.reply(`Hi! ${REQUESTER_HELP}`, {
+      reply_markup: requesterStartKeyboard(),
+    });
   });
 
   bot.command("help", async (ctx) => {
@@ -146,7 +199,12 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
       return;
     }
     const items = await tickets.listInbox(20, (page - 1) * 20);
-    await ctx.reply(formatQueue(items, page));
+    await ctx.reply(
+      formatQueue(items, page),
+      items.length > 0 || page > 1
+        ? { reply_markup: queueKeyboard(items, page) }
+        : {},
+    );
   });
 
   bot.command("open", async (ctx) => {
@@ -159,6 +217,9 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
     const details = await tickets.getTicket(ticketId);
     await ctx.reply(
       details ? formatTicket(details) : `Ticket #${ticketId} was not found.`,
+      details
+        ? { reply_markup: ticketKeyboard(details, 1, ctx.from!.id.toString()) }
+        : {},
     );
   });
 
@@ -325,8 +386,45 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
   }
 
   bot.on("callback_query:data", async (ctx) => {
-    const match = ctx.callbackQuery.data.match(/^claim:(\d{1,19})$/);
-    if (!match?.[1]) {
+    const data = ctx.callbackQuery.data;
+    const startAction = data.match(/^start:(contact|help|inbox|commands)$/);
+    const claimNotification = data.match(/^claim:(\d{1,19})$/);
+    const ticketAction = data.match(
+      /^ticket:(open|claim|resolve|inbox):([1-9]\d{0,18})(?::([1-9]\d{0,4}))?$/,
+    );
+    if (startAction) {
+      const userId = ctx.from.id.toString();
+      const isStaffAccount = isStaff(userId, config.staffIds);
+      const action = startAction[1];
+      if (
+        ctx.callbackQuery.message?.chat.type !== "private" ||
+        ((action === "inbox" || action === "commands") && !isStaffAccount) ||
+        ((action === "contact" || action === "help") && isStaffAccount)
+      ) {
+        await ctx.answerCallbackQuery({
+          text: "This menu button isn't available for this account.",
+        });
+        return;
+      }
+      await ctx.answerCallbackQuery();
+      if (action === "contact") {
+        await ctx.reply(
+          "Send your message here and our support team will reply.",
+        );
+      } else if (action === "help") {
+        await ctx.reply(REQUESTER_HELP);
+      } else if (action === "commands") {
+        await ctx.reply(staffHelp(config, userId));
+      } else {
+        const items = await tickets.listInbox(20, 0);
+        await ctx.reply(
+          formatQueue(items, 1),
+          items.length > 0 ? { reply_markup: queueKeyboard(items, 1) } : {},
+        );
+      }
+      return;
+    }
+    if (!claimNotification && !ticketAction) {
       await ctx.answerCallbackQuery({
         text: "This button is no longer available.",
       });
@@ -342,21 +440,93 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
       });
       return;
     }
-    const ticketId = parseTicketId(match[1]);
+    if (ticketAction?.[1] === "inbox") {
+      const page = parseInboxPage(ticketAction[2] ?? "");
+      if (!page) {
+        await ctx.answerCallbackQuery({ text: "Invalid inbox page." });
+        return;
+      }
+      const items = await tickets.listInbox(20, (page - 1) * 20);
+      await ctx.answerCallbackQuery();
+      await ctx.editMessageText(
+        formatQueue(items, page),
+        items.length > 0 || page > 1
+          ? { reply_markup: queueKeyboard(items, page) }
+          : {},
+      );
+      return;
+    }
+
+    const ticketId = parseTicketId(
+      claimNotification?.[1] ?? ticketAction?.[2] ?? "",
+    );
     if (!ticketId) {
       await ctx.answerCallbackQuery({ text: "Invalid ticket." });
       return;
     }
-    const result = await tickets.claim(ticketId, userId);
-    const callbackText = {
-      claimed: "Ticket claimed by you.",
-      already_mine: "Already assigned to you.",
-      claimed_by_other: "Another supporter claimed this ticket.",
-      resolved: "This ticket is resolved.",
-      not_found: "This ticket no longer exists.",
-    }[result.result];
-    await ctx.answerCallbackQuery({ text: callbackText });
-    await ctx.api.sendMessage(userId, callbackText);
+    const page = parseInboxPage(ticketAction?.[3] ?? "1") ?? 1;
+
+    if (ticketAction?.[1] === "open") {
+      const details = await tickets.getTicket(ticketId);
+      if (!details) {
+        await ctx.answerCallbackQuery({
+          text: "This ticket no longer exists.",
+        });
+        return;
+      }
+      await ctx.answerCallbackQuery();
+      await ctx.editMessageText(formatTicket(details), {
+        reply_markup: ticketKeyboard(details, page, userId),
+      });
+      return;
+    }
+
+    if (ticketAction?.[1] === "resolve") {
+      const result = await tickets.resolve(ticketId, userId);
+      const callbackText = {
+        resolved: "Ticket resolved.",
+        already_resolved: "This ticket is already resolved.",
+        not_found: "This ticket no longer exists.",
+        not_assigned: "Only the assigned supporter can resolve this ticket.",
+      }[result.result];
+      await ctx.answerCallbackQuery({ text: callbackText });
+      if (
+        result.result === "resolved" ||
+        result.result === "already_resolved"
+      ) {
+        const details = await tickets.getTicket(ticketId);
+        if (details) {
+          await ctx.editMessageText(formatTicket(details), {
+            reply_markup: ticketKeyboard(details, page, userId),
+          });
+        }
+      }
+      return;
+    }
+
+    if (claimNotification || ticketAction?.[1] === "claim") {
+      const result = await tickets.claim(ticketId, userId);
+      const callbackText = {
+        claimed: "Ticket claimed by you.",
+        already_mine: "Already assigned to you.",
+        claimed_by_other: "Another supporter claimed this ticket.",
+        resolved: "This ticket is resolved.",
+        not_found: "This ticket no longer exists.",
+      }[result.result];
+      await ctx.answerCallbackQuery({ text: callbackText });
+      if (!claimNotification) {
+        if (result.result === "claimed" || result.result === "already_mine") {
+          const details = await tickets.getTicket(ticketId);
+          if (details) {
+            await ctx.editMessageText(formatTicket(details), {
+              reply_markup: ticketKeyboard(details, page, userId),
+            });
+          }
+        }
+        return;
+      }
+      await ctx.api.sendMessage(userId, callbackText);
+    }
   });
 
   bot.on("message:text", async (ctx) => {

@@ -34,9 +34,12 @@ describe("requester messages", () => {
       username: "support_bot",
     } as Bot["botInfo"];
     const replies: string[] = [];
+    const sentPayloads: Record<string, unknown>[] = [];
     bot.api.config.use(async (previous, method, payload, signal) => {
       if (method === "sendMessage") {
-        replies.push((payload as { text: string }).text);
+        const sentPayload = payload as Record<string, unknown>;
+        sentPayloads.push(sentPayload);
+        replies.push(sentPayload.text as string);
         return {
           ok: true,
           result: {
@@ -77,6 +80,172 @@ describe("requester messages", () => {
     expect(replies).toEqual([
       "Hi! Send us a message and our support team will reply here. Please don't include passwords or payment details.",
       "Thanks! Your message is with our support team. We'll reply here.",
+    ]);
+    expect(
+      (
+        sentPayloads[0]?.reply_markup as {
+          inline_keyboard: { text: string; callback_data: string }[][];
+        }
+      ).inline_keyboard,
+    ).toEqual([
+      [
+        { text: "💬 Contact support", callback_data: "start:contact" },
+        { text: "ℹ️ Help", callback_data: "start:help" },
+      ],
+    ]);
+  });
+});
+
+describe("role-specific start menus", () => {
+  const config = {
+    botToken: "123:test-token",
+    databaseUrl: "postgres://localhost/support",
+    databaseSsl: true,
+    ownerId: "999",
+    staffIds: ["999"],
+    port: 3000,
+    requesterRateLimit: 5,
+    requesterRateWindowSeconds: 300,
+    ticketRetentionDays: 180,
+  } satisfies Config;
+
+  function callbackUpdate(
+    updateId: number,
+    userId: number,
+    data: string,
+  ): Update {
+    return {
+      update_id: updateId,
+      callback_query: {
+        id: `callback-${updateId}`,
+        from: { id: userId, is_bot: false, first_name: "User" },
+        chat_instance: "private-chat",
+        data,
+        message: {
+          message_id: updateId,
+          date: 1,
+          chat: { id: userId, type: "private", first_name: "User" },
+          from: { id: 999, is_bot: true, first_name: "Support" },
+          text: "Start menu",
+        },
+      },
+    } as Update;
+  }
+
+  it("routes requester contact and help buttons to short guidance", async () => {
+    const bot = createSupportBot(config, {} as TicketService);
+    bot.botInfo = {
+      id: 999,
+      is_bot: true,
+      first_name: "Support",
+      username: "support_bot",
+    } as Bot["botInfo"];
+    const sentTexts: string[] = [];
+    bot.api.config.use(async (previous, method, payload, signal) => {
+      if (method === "answerCallbackQuery") {
+        return { ok: true, result: true } as never;
+      }
+      if (method === "sendMessage") {
+        sentTexts.push((payload as { text: string }).text);
+        return {
+          ok: true,
+          result: {
+            message_id: 1,
+            date: 1,
+            chat: { id: 123, type: "private", first_name: "User" },
+          },
+        } as never;
+      }
+      return previous(method, payload, signal);
+    });
+
+    await bot.handleUpdate(callbackUpdate(1, 123, "start:contact"));
+    await bot.handleUpdate(callbackUpdate(2, 123, "start:help"));
+
+    expect(sentTexts).toEqual([
+      "Send your message here and our support team will reply.",
+      "Send us a message and our support team will reply here. Please don't include passwords or payment details.",
+    ]);
+  });
+
+  it("shows staff inbox and commands buttons and routes both actions", async () => {
+    const listInbox = vi.fn().mockResolvedValue([
+      {
+        id: "12",
+        requester_telegram_id: "123",
+        status: "open",
+        assignee_telegram_id: null,
+        updated_at: new Date(),
+      },
+    ]);
+    const bot = createSupportBot(config, {
+      listInbox,
+    } as unknown as TicketService);
+    bot.botInfo = {
+      id: 999,
+      is_bot: true,
+      first_name: "Support",
+      username: "support_bot",
+    } as Bot["botInfo"];
+    const sentPayloads: Record<string, unknown>[] = [];
+    bot.api.config.use(async (previous, method, payload, signal) => {
+      if (method === "answerCallbackQuery") {
+        return { ok: true, result: true } as never;
+      }
+      if (method === "sendMessage") {
+        sentPayloads.push(payload as Record<string, unknown>);
+        return {
+          ok: true,
+          result: {
+            message_id: 1,
+            date: 1,
+            chat: { id: 999, type: "private", first_name: "User" },
+          },
+        } as never;
+      }
+      return previous(method, payload, signal);
+    });
+
+    await bot.handleUpdate({
+      update_id: 1,
+      message: {
+        message_id: 1,
+        date: 1,
+        chat: { id: 999, type: "private", first_name: "Staff" },
+        from: { id: 999, is_bot: false, first_name: "Staff" },
+        text: "/start",
+        entities: [{ offset: 0, length: 6, type: "bot_command" }],
+      },
+    } as Update);
+    await bot.handleUpdate(callbackUpdate(2, 999, "start:commands"));
+    await bot.handleUpdate(callbackUpdate(3, 999, "start:inbox"));
+
+    expect(
+      (
+        sentPayloads[0]?.reply_markup as {
+          inline_keyboard: { text: string; callback_data: string }[][];
+        }
+      ).inline_keyboard,
+    ).toEqual([
+      [
+        { text: "📥 Open inbox", callback_data: "start:inbox" },
+        { text: "❓ Commands", callback_data: "start:commands" },
+      ],
+    ]);
+    expect(sentPayloads[1]?.text).toContain("/inbox [page]");
+    expect(listInbox).toHaveBeenCalledWith(20, 0);
+    expect(sentPayloads[2]?.text).toContain("#12");
+    expect(
+      (
+        sentPayloads[2]?.reply_markup as {
+          inline_keyboard: { text: string; callback_data: string }[][];
+        }
+      ).inline_keyboard,
+    ).toEqual([
+      [
+        { text: "Open #12", callback_data: "ticket:open:12:1" },
+        { text: "Claim", callback_data: "ticket:claim:12:1" },
+      ],
     ]);
   });
 });
@@ -177,5 +346,224 @@ describe("targeted staff replies", () => {
       targetMessageId: "55",
     });
     expect(messages[1]).toContain("reply to message #55");
+  });
+});
+
+describe("visual ticket controls", () => {
+  const config = {
+    botToken: "123:test-token",
+    databaseUrl: "postgres://localhost/support",
+    databaseSsl: true,
+    ownerId: "999",
+    staffIds: ["999"],
+    port: 3000,
+    requesterRateLimit: 5,
+    requesterRateWindowSeconds: 300,
+    ticketRetentionDays: 180,
+  } satisfies Config;
+
+  const ticketDetails = {
+    ticket: {
+      id: "12",
+      requester_telegram_id: "123",
+      status: "claimed" as const,
+      assignee_telegram_id: "999",
+      created_at: new Date(),
+      updated_at: new Date(),
+    },
+    messages: [],
+    events: [],
+  };
+
+  it("shows open and claim buttons for an unclaimed inbox ticket", async () => {
+    const bot = createSupportBot(config, {
+      listInbox: vi.fn().mockResolvedValue([
+        {
+          id: "12",
+          requester_telegram_id: "123",
+          status: "open",
+          assignee_telegram_id: null,
+          updated_at: new Date(),
+        },
+      ]),
+    } as unknown as TicketService);
+    bot.botInfo = {
+      id: 999,
+      is_bot: true,
+      first_name: "Support",
+      username: "support_bot",
+    } as Bot["botInfo"];
+    let sentPayload: Record<string, unknown> | undefined;
+    bot.api.config.use(async (previous, method, payload, signal) => {
+      if (method === "sendMessage") {
+        sentPayload = payload as Record<string, unknown>;
+        return {
+          ok: true,
+          result: {
+            message_id: 1,
+            date: 1,
+            chat: { id: 999, type: "private", first_name: "Staff" },
+          },
+        } as never;
+      }
+      return previous(method, payload, signal);
+    });
+
+    await bot.handleUpdate({
+      update_id: 1,
+      message: {
+        message_id: 1,
+        date: 1,
+        chat: { id: 999, type: "private", first_name: "Staff" },
+        from: { id: 999, is_bot: false, first_name: "Staff" },
+        text: "/inbox",
+        entities: [{ offset: 0, length: 6, type: "bot_command" }],
+      },
+    } as Update);
+
+    const markup = sentPayload?.reply_markup as {
+      inline_keyboard: { text: string; callback_data: string }[][];
+    };
+    expect(markup.inline_keyboard).toEqual([
+      [
+        { text: "Open #12", callback_data: "ticket:open:12:1" },
+        { text: "Claim", callback_data: "ticket:claim:12:1" },
+      ],
+    ]);
+  });
+
+  it("opens a ticket with assignee-only resolve and inbox buttons", async () => {
+    const getTicket = vi.fn().mockResolvedValue(ticketDetails);
+    const bot = createSupportBot(config, {
+      getTicket,
+    } as unknown as TicketService);
+    bot.botInfo = {
+      id: 999,
+      is_bot: true,
+      first_name: "Support",
+      username: "support_bot",
+    } as Bot["botInfo"];
+    let editedPayload: Record<string, unknown> | undefined;
+    bot.api.config.use(async (previous, method, payload, signal) => {
+      if (method === "answerCallbackQuery") {
+        return { ok: true, result: true } as never;
+      }
+      if (method === "editMessageText") {
+        editedPayload = payload as Record<string, unknown>;
+        return {
+          ok: true,
+          result: {
+            message_id: 10,
+            date: 1,
+            chat: { id: 999, type: "private", first_name: "Staff" },
+            text: "Ticket #12",
+          },
+        } as never;
+      }
+      return previous(method, payload, signal);
+    });
+
+    await bot.handleUpdate({
+      update_id: 2,
+      callback_query: {
+        id: "callback-1",
+        from: { id: 999, is_bot: false, first_name: "Staff" },
+        chat_instance: "private-chat",
+        data: "ticket:open:12:1",
+        message: {
+          message_id: 10,
+          date: 1,
+          chat: { id: 999, type: "private", first_name: "Staff" },
+          from: { id: 999, is_bot: true, first_name: "Support" },
+          text: "Inbox",
+        },
+      },
+    } as Update);
+
+    expect(getTicket).toHaveBeenCalledWith("12");
+    expect(editedPayload?.text).toContain(
+      "Ticket #12 — being handled by a supporter",
+    );
+    const markup = editedPayload?.reply_markup as {
+      inline_keyboard: { text: string; callback_data: string }[][];
+    };
+    expect(markup.inline_keyboard).toEqual([
+      [{ text: "Resolve ticket", callback_data: "ticket:resolve:12:1" }],
+      [{ text: "← Back to inbox", callback_data: "ticket:inbox:1" }],
+    ]);
+  });
+
+  it("routes claim and resolve buttons through ticket authorization", async () => {
+    const resolve = vi.fn().mockResolvedValue({ result: "resolved" });
+    const getTicket = vi
+      .fn()
+      .mockResolvedValueOnce(ticketDetails)
+      .mockResolvedValueOnce({
+        ...ticketDetails,
+        ticket: { ...ticketDetails.ticket, status: "resolved" },
+      });
+    const claim = vi.fn().mockResolvedValue({ result: "claimed" });
+    const bot = createSupportBot(config, {
+      claim,
+      getTicket,
+      resolve,
+    } as unknown as TicketService);
+    bot.botInfo = {
+      id: 999,
+      is_bot: true,
+      first_name: "Support",
+      username: "support_bot",
+    } as Bot["botInfo"];
+    const edits: Record<string, unknown>[] = [];
+    bot.api.config.use(async (previous, method, payload, signal) => {
+      if (method === "answerCallbackQuery") {
+        return { ok: true, result: true } as never;
+      }
+      if (method === "editMessageText") {
+        edits.push(payload as Record<string, unknown>);
+        return {
+          ok: true,
+          result: {
+            message_id: 10,
+            date: 1,
+            chat: { id: 999, type: "private", first_name: "Staff" },
+            text: "Ticket #12",
+          },
+        } as never;
+      }
+      return previous(method, payload, signal);
+    });
+
+    const callbackUpdate = (updateId: number, data: string) =>
+      ({
+        update_id: updateId,
+        callback_query: {
+          id: `callback-${updateId}`,
+          from: { id: 999, is_bot: false, first_name: "Staff" },
+          chat_instance: "private-chat",
+          data,
+          message: {
+            message_id: 10,
+            date: 1,
+            chat: { id: 999, type: "private", first_name: "Staff" },
+            from: { id: 999, is_bot: true, first_name: "Support" },
+            text: "Ticket #12",
+          },
+        },
+      }) as Update;
+
+    await bot.handleUpdate(callbackUpdate(3, "ticket:claim:12:1"));
+    await bot.handleUpdate(callbackUpdate(4, "ticket:resolve:12:1"));
+
+    expect(claim).toHaveBeenCalledWith("12", "999");
+    expect(resolve).toHaveBeenCalledWith("12", "999");
+    expect(edits).toHaveLength(2);
+    expect(edits[1]?.text).toContain("Ticket #12 — resolved");
+    const markup = edits[1]?.reply_markup as {
+      inline_keyboard: { text: string; callback_data: string }[][];
+    };
+    expect(markup.inline_keyboard).toEqual([
+      [{ text: "← Back to inbox", callback_data: "ticket:inbox:1" }],
+    ]);
   });
 });

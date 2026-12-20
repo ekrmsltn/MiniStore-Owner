@@ -28,17 +28,17 @@ The state describes workflow, not Telegram online presence. Claiming is an atomi
 
 Commands are restricted to configured staff and private chats unless indicated otherwise. `/help` shows each staff member their available commands.
 
-| Command                                       | Behavior                                                                                                                                |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `/inbox [page]`                               | Lists active tickets, 20 per page, with oldest work first and current assignment/status.                                                |
-| `/open <id>`                                  | Shows the ticket, up to 20 recent messages with their message IDs, and up to 10 recent staff events.                                    |
-| `/claim <id>`                                 | Atomically claims an open unassigned ticket. The claim button on a private notification invokes the same database operation.            |
-| `/handover <id> <staff_telegram_id>`          | Transfers an active ticket to another configured staff member. The current assignee or owner may do this; the new assignee is notified. |
-| `/reply <id> <message>`                       | Queues a general requester-facing reply (maximum 3500 characters). Only the assigned staff member may send it.                          |
-| `/replyto <ticket_id> <message_id> <message>` | Queues a reply linked in Telegram to that requester message; the ID is shown by `/open`. Only the assigned staff member may send it.    |
-| `/resolve <id>`                               | Resolves a ticket assigned to the caller.                                                                                               |
-| `/block <requester_telegram_id>`              | Owner-only; blocks future requester intake and writes a moderation audit event. Configured staff cannot be blocked.                     |
-| `/unblock <requester_telegram_id>`            | Owner-only; removes the active block and writes an audit event if the state changed.                                                    |
+| Command                                       | Behavior                                                                                                                                            |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/inbox [page]`                               | Lists active tickets, 20 per page, with oldest work first and current assignment/status; inline buttons open or claim tickets and navigate pages.   |
+| `/open <id>`                                  | Shows the ticket, up to 20 recent messages with their message IDs, and up to 10 recent staff events, with eligible claim/resolve and inbox buttons. |
+| `/claim <id>`                                 | Atomically claims an open unassigned ticket. Inline claim buttons use the same database operation and assignment checks.                            |
+| `/handover <id> <staff_telegram_id>`          | Transfers an active ticket to another configured staff member. The current assignee or owner may do this; the new assignee is notified.             |
+| `/reply <id> <message>`                       | Queues a general requester-facing reply (maximum 3500 characters). Only the assigned staff member may send it.                                      |
+| `/replyto <ticket_id> <message_id> <message>` | Queues a reply linked in Telegram to that requester message; the ID is shown by `/open`. Only the assigned staff member may send it.                |
+| `/resolve <id>`                               | Resolves a ticket assigned to the caller.                                                                                                           |
+| `/block <requester_telegram_id>`              | Owner-only; blocks future requester intake and writes a moderation audit event. Configured staff cannot be blocked.                                 |
+| `/unblock <requester_telegram_id>`            | Owner-only; removes the active block and writes an audit event if the state changed.                                                                |
 
 Staff must first use `/start` with the bot so Telegram allows bot-initiated notifications. If a supporter cannot receive a notification, the outbox retains and retries it.
 

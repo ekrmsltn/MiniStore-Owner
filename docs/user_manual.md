@@ -4,7 +4,7 @@ This guide is for people contacting the support team through the MiniStore Owner
 
 ## Contact support
 
-1. Open the bot's private Telegram chat and tap **Start**, or send `/start`.
+1. Open the bot's private Telegram chat and tap **Start**, or send `/start`. The **Contact support** button reminds you to type your request; **Help** repeats the short guidance.
 2. Send your support request as a regular text message. The bot will confirm that it reached the support team.
 3. Keep the conversation in this chat. A support reply will arrive here from the bot.
 4. If you have more information, send another text message in the same chat. It is added to your active request.
