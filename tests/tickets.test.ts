@@ -307,6 +307,20 @@ describe("ticket service input and inbox queries", () => {
       [180],
     );
     expect(query.mock.calls[0]?.[0]).toContain("pending.delivered_at IS NULL");
+    expect(query.mock.calls[0]?.[0]).toContain(
+      "pending.dead_lettered_at IS NULL",
+    );
+  });
+
+  it("clears stale outbox payloads and marks them terminal", async () => {
+    const query = vi.fn().mockResolvedValue({ rowCount: 1, rows: [] });
+    const tickets = new TicketService({ query } as unknown as Pool);
+
+    await expect(tickets.expireOldOutboxItems()).resolves.toBe(1);
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining("SET body = NULL, dead_lettered_at = now()"),
+      [30],
+    );
   });
 
   it("expires requester moderation history using the configured retention period", async () => {

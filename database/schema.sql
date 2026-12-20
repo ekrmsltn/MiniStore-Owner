@@ -64,19 +64,20 @@ CREATE TABLE IF NOT EXISTS owner_support.outbox (
   ticket_id bigint NOT NULL REFERENCES owner_support.tickets(id) ON DELETE CASCADE,
   recipient_telegram_id bigint NOT NULL,
   kind text NOT NULL CHECK (kind IN ('staff_notification', 'requester_reply')),
-  body text NOT NULL,
+  body text,
   attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   available_at timestamptz NOT NULL DEFAULT now(),
   lease_expires_at timestamptz,
   lease_token uuid,
   delivered_at timestamptz,
+  dead_lettered_at timestamptz,
   last_error text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS outbox_ready
   ON owner_support.outbox (available_at, id)
-  WHERE delivered_at IS NULL;
+  WHERE delivered_at IS NULL AND dead_lettered_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS owner_support.telegram_updates (
   update_id bigint PRIMARY KEY,
@@ -86,17 +87,19 @@ CREATE TABLE IF NOT EXISTS owner_support.telegram_updates (
   lease_expires_at timestamptz,
   lease_token uuid,
   processed_at timestamptz,
+  dead_lettered_at timestamptz,
   last_error text,
   created_at timestamptz NOT NULL DEFAULT now(),
-  CHECK (
-    (processed_at IS NULL AND update_data IS NOT NULL)
-    OR (processed_at IS NOT NULL AND update_data IS NULL)
+  CONSTRAINT telegram_updates_payload_state_check CHECK (
+    (processed_at IS NULL AND dead_lettered_at IS NULL AND update_data IS NOT NULL)
+    OR (processed_at IS NOT NULL AND dead_lettered_at IS NULL AND update_data IS NULL)
+    OR (processed_at IS NULL AND dead_lettered_at IS NOT NULL AND update_data IS NULL)
   )
 );
 
 CREATE INDEX IF NOT EXISTS telegram_updates_ready
   ON owner_support.telegram_updates (available_at, update_id)
-  WHERE processed_at IS NULL;
+  WHERE processed_at IS NULL AND dead_lettered_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS owner_support.requester_moderation_events (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

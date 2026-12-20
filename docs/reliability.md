@@ -6,7 +6,7 @@ The service uses separate durable paths for inbound polling updates and outbound
 
 When `WEBHOOK_URL` is empty, the service calls Telegram `getUpdates` and stores each batch in `owner_support.telegram_updates` before advancing the Telegram offset. Update IDs are unique. A database failure while enqueuing a batch leaves the offset unchanged, so Telegram can return that batch again.
 
-The queue claims the next available update with a 90-second lease and `FOR UPDATE SKIP LOCKED`. Successful handlers mark updates processed and clear their JSON payload. A failed handler is rescheduled with exponential backoff capped at one hour, allowing later queued updates to proceed instead of holding the whole stream behind one error. After five attempts, logs include `alert: true`; configure host log alerts and investigate persistent failures. Processed update rows older than 30 days are removed during a later enqueue operation.
+The queue claims the next available update with a 90-second lease and `FOR UPDATE SKIP LOCKED`. Successful handlers mark updates processed and clear their JSON payload. A failed handler is rescheduled with exponential backoff capped at one hour, allowing later queued updates to proceed instead of holding the whole stream behind one error. After five attempts, logs include `alert: true`; configure host log alerts and investigate persistent failures. The retention worker runs hourly; after 30 days, an unprocessed update is dead-lettered and its JSON payload is cleared, with `alert: true` logged. Processed/dead-lettered queue metadata older than a further 30 days is deleted.
 
 Business operations also use the Telegram update ID where applicable to limit duplicates when a handler is retried. A crash after a side effect but before update completion may still cause the update handler to run again; command paths that create persistent messages are designed to be idempotent.
 
@@ -18,7 +18,7 @@ Webhook mode handles updates directly rather than placing them in the polling `t
 
 ## Outbox deliveries
 
-Requester replies and staff notifications are committed to `owner_support.outbox` in the same transaction as the related ticket/message changes. `src/outbox.ts` claims an item, sends it with the bot, then marks it delivered. Telegram failures are recorded and retried with exponential backoff capped at one hour.
+Requester replies and staff notifications are committed to `owner_support.outbox` in the same transaction as the related ticket/message changes. `src/outbox.ts` claims an item, sends it with the bot, then marks it delivered and clears its duplicate message body. Telegram failures are recorded and retried with exponential backoff capped at one hour. If delivery has not succeeded after 30 days, the item is dead-lettered, its body is cleared, and an alert is logged; it will no longer be retried. The source ticket/message remains available according to ticket retention, so operators must monitor these alerts and resolve delivery issues promptly.
 
 Telegram does not provide a `sendMessage` idempotency key. If Telegram accepts a send but the process crashes before `delivered_at` is recorded, a retry can send a duplicate. The guarantee is durable at-least-once delivery, not exactly once. Staff who have not started the bot may cause notifications to remain queued until delivery becomes possible.
 

@@ -13,7 +13,7 @@ npm run security:audit
 npm run db:migrate
 ```
 
-`npm run dev`, `npm run start`, and `npm run db:migrate` load `.env`. Production startup uses compiled output under `dist/`. `npm run db:migrate` requires the separate `MIGRATION_DATABASE_URL` and contacts that PostgreSQL target; provide it only to the one-off migration process. Review its target and migration files before running it. Unit tests should use test configuration and must not use live credentials or a production database.
+`npm run dev`, `npm run start`, and `npm run db:migrate` load `.env`. Production startup uses compiled output under `dist/` and verifies the already-migrated schema before accepting updates. Run `npm run db:migrate` separately with `MIGRATION_DATABASE_URL` before first startup and after schema changes; never give that credential to the bot service. Unit tests should use test configuration and must not use live credentials or a production database.
 
 ## Test areas
 

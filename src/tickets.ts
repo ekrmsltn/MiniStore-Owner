@@ -4,6 +4,7 @@ import { inTransaction } from "./db.js";
 import {
   DEFAULT_REQUESTER_RATE_LIMIT,
   DEFAULT_REQUESTER_RATE_WINDOW_SECONDS,
+  DURABLE_QUEUE_RETENTION_DAYS,
   MAX_REPLY_LENGTH,
   MAX_REQUEST_LENGTH,
   type TicketStatus,
@@ -394,7 +395,9 @@ export class TicketService {
          AND ticket.resolved_at < now() - ($1 * interval '1 day')
          AND NOT EXISTS (
            SELECT 1 FROM owner_support.outbox AS pending
-           WHERE pending.ticket_id = ticket.id AND pending.delivered_at IS NULL
+           WHERE pending.ticket_id = ticket.id
+             AND pending.delivered_at IS NULL
+             AND pending.dead_lettered_at IS NULL
          )`,
       [retentionDays],
     );
@@ -413,6 +416,19 @@ export class TicketService {
       `DELETE FROM owner_support.requester_moderation_events
        WHERE created_at < now() - ($1 * interval '1 day')`,
       [retentionDays],
+    );
+    return result.rowCount ?? 0;
+  }
+
+  async expireOldOutboxItems(): Promise<number> {
+    const result = await this.pool.query(
+      `UPDATE owner_support.outbox
+       SET body = NULL, dead_lettered_at = now(),
+           lease_token = NULL, lease_expires_at = NULL,
+           last_error = 'retention_expired'
+       WHERE delivered_at IS NULL AND dead_lettered_at IS NULL
+         AND created_at < now() - ($1 * interval '1 day')`,
+      [DURABLE_QUEUE_RETENTION_DAYS],
     );
     return result.rowCount ?? 0;
   }
@@ -573,6 +589,9 @@ export class TicketService {
          SELECT id
          FROM owner_support.outbox
          WHERE delivered_at IS NULL
+           AND dead_lettered_at IS NULL
+           AND body IS NOT NULL
+           AND created_at >= now() - ($2 * interval '1 day')
            AND available_at <= now()
            AND (lease_expires_at IS NULL OR lease_expires_at < now())
          ORDER BY id
@@ -587,7 +606,7 @@ export class TicketService {
        WHERE item.id = next_item.id
        RETURNING item.id, item.ticket_id, item.recipient_telegram_id,
                  item.kind, item.body, item.attempts, item.lease_token`,
-      [leaseToken],
+      [leaseToken, DURABLE_QUEUE_RETENTION_DAYS],
     );
     return result.rows[0] ?? null;
   }
@@ -595,8 +614,10 @@ export class TicketService {
   async markOutboxDelivered(item: OutboxItem): Promise<void> {
     await this.pool.query(
       `UPDATE owner_support.outbox
-       SET delivered_at = now(), lease_token = NULL, lease_expires_at = NULL, last_error = NULL
-       WHERE id = $1 AND lease_token = $2 AND delivered_at IS NULL`,
+       SET delivered_at = now(), body = NULL, lease_token = NULL,
+           lease_expires_at = NULL, last_error = NULL
+       WHERE id = $1 AND lease_token = $2 AND delivered_at IS NULL
+         AND dead_lettered_at IS NULL`,
       [item.id, item.lease_token],
     );
   }
@@ -612,7 +633,8 @@ export class TicketService {
            lease_token = NULL,
            lease_expires_at = NULL,
            last_error = $4
-       WHERE id = $1 AND lease_token = $2 AND delivered_at IS NULL`,
+       WHERE id = $1 AND lease_token = $2 AND delivered_at IS NULL
+         AND dead_lettered_at IS NULL`,
       [item.id, item.lease_token, delayMs, errorCode.slice(0, 100)],
     );
   }

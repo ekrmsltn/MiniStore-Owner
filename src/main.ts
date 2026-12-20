@@ -43,6 +43,7 @@ async function main(): Promise<void> {
     retentionTask = trackWorker(
       runTicketRetentionWorker(
         tickets,
+        inboundUpdates,
         config.ticketRetentionDays,
         outboxAbort.signal,
       ),

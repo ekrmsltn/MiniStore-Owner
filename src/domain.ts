@@ -4,6 +4,7 @@ export const MAX_SIGNED_BIGINT = 9_223_372_036_854_775_807n;
 export const DEFAULT_REQUESTER_RATE_LIMIT = 5;
 export const DEFAULT_REQUESTER_RATE_WINDOW_SECONDS = 300;
 export const DEFAULT_TICKET_RETENTION_DAYS = 180;
+export const DURABLE_QUEUE_RETENTION_DAYS = 30;
 
 export type TicketStatus = "open" | "claimed" | "waiting" | "resolved";
 

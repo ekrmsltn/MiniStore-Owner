@@ -38,7 +38,12 @@ function telegramId(value: string, name: string): string {
 function readDatabaseSsl(): boolean {
   const value = process.env.DATABASE_SSL?.trim().toLowerCase() ?? "true";
   if (value === "true") return true;
-  if (value === "false") return false;
+  if (value === "false") {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("DATABASE_SSL must be true in production");
+    }
+    return false;
+  }
   throw new Error("DATABASE_SSL must be true or false");
 }
 
@@ -90,6 +95,11 @@ function readPositiveInteger(
 }
 
 export function loadConfig(): Config {
+  if (process.env.MIGRATION_DATABASE_URL?.trim()) {
+    throw new Error(
+      "MIGRATION_DATABASE_URL must only be set for the one-off db:migrate command",
+    );
+  }
   const ownerId = telegramId(required("OWNER_ID"), "OWNER_ID");
   const staffIds = new Set([ownerId]);
   const configuredStaff = process.env.SUPPORTER_IDS?.trim();

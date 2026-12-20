@@ -68,6 +68,25 @@ describe("support bot configuration", () => {
     });
   });
 
+  it("refuses to load the runtime config when the migration credential is set", () => {
+    vi.stubEnv(
+      "MIGRATION_DATABASE_URL",
+      "postgresql://migrator:password@localhost:5432/support",
+    );
+
+    expect(() => loadConfig()).toThrow(
+      /MIGRATION_DATABASE_URL must only be set for the one-off db:migrate command/,
+    );
+  });
+
+  it("does not allow disabling verified database TLS in production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("DATABASE_SSL", "false");
+    expect(() => loadConfig()).toThrow(
+      /DATABASE_SSL must be true in production/,
+    );
+  });
+
   it("rejects unsafe rate-limit and retention settings", () => {
     vi.stubEnv("REQUESTER_RATE_LIMIT", "0");
     expect(() => loadConfig()).toThrow(/REQUESTER_RATE_LIMIT/);

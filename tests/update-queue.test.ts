@@ -64,4 +64,24 @@ describe("durable Telegram update queue", () => {
       "DatabaseError",
     ]);
   });
+
+  it("discards stale inbound payloads and expires old queue metadata", async () => {
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ rowCount: 3, rows: [] })
+      .mockResolvedValueOnce({ rowCount: 2, rows: [] });
+    const queue = new InboundUpdateQueue({ query } as unknown as Pool);
+
+    await expect(queue.expireOldUpdates()).resolves.toEqual({
+      deadLettered: 3,
+      deleted: 2,
+    });
+    expect(query.mock.calls[0]?.[0]).toContain("update_data = NULL");
+    expect(query.mock.calls[0]?.[0]).toContain("dead_lettered_at = now()");
+    expect(query.mock.calls[0]?.[1]).toEqual([30]);
+    expect(query.mock.calls[1]?.[0]).toContain(
+      "DELETE FROM owner_support.telegram_updates",
+    );
+    expect(query.mock.calls[1]?.[1]).toEqual([30]);
+  });
 });

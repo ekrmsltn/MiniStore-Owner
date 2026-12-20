@@ -51,7 +51,7 @@ function statusLabel(item: QueueItem): string {
 }
 
 function requesterNotice(retentionDays: number): string {
-  return `Your Telegram ID and messages are stored and visible to authorized support staff. Ticket messages are not sent to an AI service. Unresolved tickets are retained until resolved; resolved tickets are normally deleted after ${retentionDays} days, though pending delivery may delay deletion. Requester moderation events are deleted after ${retentionDays} days; an active block record remains until removed. Backups may retain deleted records longer. Please do not send passwords, payment-card details, or other secrets.`;
+  return `Your Telegram ID and messages are stored and visible to authorized support staff. Ticket messages are not sent to an AI service. Unresolved tickets are retained until resolved; resolved tickets are normally deleted after ${retentionDays} days, though pending delivery may delay deletion by up to 30 days. Requester moderation events are deleted after ${retentionDays} days; an active block record remains until removed. Backups may retain deleted records longer. Please do not send passwords, payment-card details, or other secrets.`;
 }
 
 function formatQueue(items: QueueItem[], page: number): string {

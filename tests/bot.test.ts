@@ -78,7 +78,9 @@ describe("requester privacy notice", () => {
     expect(replies[0]).toContain(
       "an active block record remains until removed",
     );
-    expect(replies[0]).toContain("pending delivery may delay deletion");
+    expect(replies[0]).toContain(
+      "pending delivery may delay deletion by up to 30 days",
+    );
     expect(replies[0]).toContain("Backups may retain deleted records longer");
     expect(replies[0]).not.toContain("external AI provider");
   });

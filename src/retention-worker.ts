@@ -1,4 +1,5 @@
 import type { TicketService } from "./tickets.js";
+import type { InboundUpdateQueue } from "./update-queue.js";
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -22,12 +23,29 @@ function errorName(error: unknown): string {
 
 export async function runTicketRetentionWorker(
   tickets: TicketService,
+  inboundUpdates: InboundUpdateQueue,
   retentionDays: number,
   signal: AbortSignal,
-  intervalMs = 24 * 60 * 60 * 1000,
+  intervalMs = 60 * 60 * 1000,
 ): Promise<void> {
   while (!signal.aborted) {
     try {
+      const expiredUpdates = await inboundUpdates.expireOldUpdates();
+      if (expiredUpdates.deadLettered > 0) {
+        console.warn("Expired queued support content was discarded", {
+          deadLetteredUpdates: expiredUpdates.deadLettered,
+          deadLetteredOutboxItems: 0,
+          alert: true,
+        });
+      }
+      const expiredOutboxItems = await tickets.expireOldOutboxItems();
+      if (expiredOutboxItems > 0) {
+        console.warn("Expired queued support content was discarded", {
+          deadLetteredUpdates: 0,
+          deadLetteredOutboxItems: expiredOutboxItems,
+          alert: true,
+        });
+      }
       const deleted = await tickets.deleteExpiredResolvedTickets(retentionDays);
       const deletedModerationEvents =
         await tickets.deleteExpiredRequesterModerationEvents(retentionDays);

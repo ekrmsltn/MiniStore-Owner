@@ -1,4 +1,6 @@
-FROM node:22-bookworm-slim AS build
+ARG NODE_IMAGE=node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+
+FROM ${NODE_IMAGE} AS build
 
 WORKDIR /app
 
@@ -10,11 +12,9 @@ COPY src ./src
 COPY scripts ./scripts
 COPY database/migrations ./database/migrations
 
-RUN npm run build \
-    && mkdir -p dist/database \
-    && cp -R database/migrations dist/database/migrations
+RUN npm run build
 
-FROM node:22-bookworm-slim AS runtime
+FROM ${NODE_IMAGE} AS runtime
 
 ENV NODE_ENV=production
 WORKDIR /app
