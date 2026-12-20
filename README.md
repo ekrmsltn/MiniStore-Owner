@@ -4,6 +4,18 @@ A separate Telegram support bot for private requester-to-staff conversations. Po
 
 Requesters can send text messages in a private chat; authorized support staff claim tickets and reply using the bot. Replies are sent as new bot messages, never forwarded from a staff account. AI triage categorizes and summarizes tickets and prepares a private reply suggestion for staff. **AI never sends a requester-facing message**; a staff member must review/edit a draft and send it through `/reply`.
 
+## Documentation
+
+- [Documentation index](docs/README.md) — guide map and source-code layout.
+- [Architecture and data flows](docs/architecture.md) — components and how requests move through the service.
+- [Configuration](docs/configuration.md) — environment variables, validation, TLS, and transport settings.
+- [Ticket and staff workflow](docs/ticket-workflow.md) — states, commands, permissions, and requester intake.
+- [AI processing](docs/ai-processing.md) — provider calls, internal drafts, retries, and data sent externally.
+- [Database and migrations](docs/database.md) — isolated schema, table roles, and safe migration procedure.
+- [Runtime reliability](docs/reliability.md) — polling, webhook, outbox, retries, health checks, and shutdown.
+- [Operations and privacy](docs/operations.md) — deployment checklist, retention, privacy, and monitoring.
+- [Development and tests](docs/development.md) — local commands, test coverage, and contribution notes.
+
 ## Configure
 
 1. Use a dedicated Telegram bot token, separate from the MiniStore file-management bot.
