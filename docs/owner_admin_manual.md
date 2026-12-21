@@ -39,7 +39,11 @@ Use `/help` in the bot to see commands available to your account.
 
 An unclaimed ticket notifies all configured staff. The first successful claim assigns it to one person; new requester messages then notify only that assignee. A requester can keep adding messages to the active ticket. Resolving it closes that ticket; the requester's next message creates a new ticket. Assignment reflects who is responsible for the ticket, not whether someone is online in Telegram.
 
+In the staff inbox, ticket view, notifications, and staff activity, known Telegram usernames appear as `@username (ID: 123)`; if no username is available, the numeric ID is shown. Usernames are refreshed when someone interacts with the bot and are not shown in requester-facing replies.
+
 `/open <id>` shows the ticket ID and labels each recent message with its message ID. On a claimed ticket, tap **`Reply to #<message_id>`** beside a requester message to see its context and the exact command to send. For example, `/replyto 12 55 I can help with that.` targets message `#55` in ticket `#12`. Use `/reply <id> <message>` for a general reply. Only requester messages in the same ticket can be targeted; older messages that lack a Telegram message reference can still be answered with `/reply`. Only the current assignee can use the reply buttons or send the reply. Do not ask staff to forward messages from personal accounts. Stale claim buttons cannot take a ticket away from its current assignee, and resolve buttons are shown only to the current assignee.
+
+After a staff member claims a ticket, its **Claim** buttons in tracked inbox, ticket, and notification messages change to show the claimer's Telegram username (or first name if no username is set) and numeric Telegram ID. Other ticket buttons on the same inbox message remain available. Messages created before this feature was enabled are not tracked and their buttons will not update.
 
 ## 4. Owner-only moderation
 
@@ -54,9 +58,9 @@ Blocking prevents new messages from that account being accepted. It does not blo
 
 ## 5. Privacy, retention, and routine checks
 
-- Ticket messages and Telegram IDs are stored in PostgreSQL and can be read by authorized staff and database users. Ticket text is not sent to an AI service.
+- Ticket messages, Telegram IDs, and usernames are stored in PostgreSQL and can be read by authorized staff and database users. Ticket text is not sent to an AI service.
 - The bot's short automatic replies do not contain a full privacy or retention notice. Before accepting real requests, provide requesters any additional disclosure required by your organization or applicable rules.
-- `TICKET_RETENTION_DAYS` defaults to 180 days for resolved tickets and moderation events. Unresolved tickets remain until resolved; active block records remain until unblocked. Backups have their own retention policy.
+- `TICKET_RETENTION_DAYS` defaults to 180 days for resolved tickets, moderation events, and unreferenced usernames. Unresolved tickets remain until resolved; active block records remain until unblocked. Backups have their own retention policy.
 - Set a suitable retention policy, protect the bot token and database credentials, and use a dedicated database role on shared or production databases. Never commit `.env` or CA certificate files.
 - Check the service is running and monitor its logs for database errors, delivery retries, worker failures, or `alert: true` queue records. Failed queue content is eventually discarded, so investigate repeated failures promptly.
 

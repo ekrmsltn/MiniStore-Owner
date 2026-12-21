@@ -53,9 +53,19 @@ export async function runOutbox(
           "Claim ticket",
           `claim:${item.ticket_id}`,
         );
-        await bot.api.sendMessage(item.recipient_telegram_id, item.body, {
-          reply_markup: keyboard,
-        });
+        const sentMessage = await bot.api.sendMessage(
+          item.recipient_telegram_id,
+          item.body,
+          {
+            reply_markup: keyboard,
+          },
+        );
+        await tickets.recordStaffNotificationMessage(
+          item.ticket_id,
+          item.recipient_telegram_id,
+          sentMessage.message_id.toString(),
+          keyboard.inline_keyboard,
+        );
       } else {
         if (item.reply_to_message_id) {
           await bot.api.sendMessage(

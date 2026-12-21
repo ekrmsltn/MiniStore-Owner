@@ -1,4 +1,4 @@
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { randomUUID } from "node:crypto";
 import { inTransaction } from "./db.js";
 import {
@@ -10,11 +10,17 @@ import {
   type TicketStatus,
 } from "./domain.js";
 
+function normalizeTelegramUsername(username?: string | null): string | null {
+  return username?.trim().replace(/^@/, "") || null;
+}
+
 interface TicketRow {
   id: string;
   requester_telegram_id: string;
+  requester_username: string | null;
   status: TicketStatus;
   assignee_telegram_id: string | null;
+  assignee_username: string | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -23,6 +29,7 @@ interface MessageRow {
   id: string;
   ticket_id: string;
   sender_telegram_id: string;
+  sender_username: string | null;
   sender_role: "requester" | "staff";
   body: string;
   telegram_message_id: string | null;
@@ -33,7 +40,9 @@ export interface QueueItem {
   id: string;
   status: TicketStatus;
   assignee_telegram_id: string | null;
+  assignee_username: string | null;
   requester_telegram_id: string;
+  requester_username: string | null;
   updated_at: Date;
 }
 
@@ -45,9 +54,12 @@ export interface TicketDetails {
 
 export interface TicketEventRow {
   actor_telegram_id: string;
+  actor_username: string | null;
   event_type: "claimed" | "handed_over" | "reply_queued" | "resolved";
   from_assignee_telegram_id: string | null;
+  from_assignee_username: string | null;
   to_assignee_telegram_id: string | null;
+  to_assignee_username: string | null;
   created_at: Date;
 }
 
@@ -60,6 +72,12 @@ export interface OutboxItem {
   body: string;
   reply_to_message_id: string | null;
   attempts: number;
+}
+
+export interface StaffNotificationMessage {
+  recipient_telegram_id: string;
+  telegram_message_id: string;
+  inline_keyboard: unknown;
 }
 
 export type RequestResult =
@@ -105,8 +123,72 @@ export type HandoverResult =
 export class TicketService {
   constructor(private readonly pool: Pool) {}
 
+  async recordTelegramUsername(
+    telegramId: string,
+    username?: string | null,
+  ): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO owner_support.telegram_user_profiles (telegram_id, username)
+       VALUES ($1, $2)
+       ON CONFLICT (telegram_id) DO UPDATE
+       SET username = EXCLUDED.username, updated_at = now()`,
+      [telegramId, normalizeTelegramUsername(username)],
+    );
+  }
+
+  async getTelegramUsername(telegramId: string): Promise<string | null> {
+    const result = await this.pool.query<{ username: string | null }>(
+      `SELECT username FROM owner_support.telegram_user_profiles
+       WHERE telegram_id = $1`,
+      [telegramId],
+    );
+    return result.rows[0]?.username ?? null;
+  }
+
+  async deleteExpiredTelegramUserProfiles(
+    retentionDays: number,
+  ): Promise<number> {
+    if (!Number.isSafeInteger(retentionDays) || retentionDays < 1) {
+      throw new RangeError(
+        "Telegram username retention must be a positive whole number of days",
+      );
+    }
+    const result = await this.pool.query(
+      `DELETE FROM owner_support.telegram_user_profiles AS profile
+       WHERE profile.updated_at < now() - ($1 * interval '1 day')
+         AND NOT EXISTS (
+           SELECT 1 FROM owner_support.tickets AS ticket
+           WHERE ticket.requester_telegram_id = profile.telegram_id
+              OR ticket.assignee_telegram_id = profile.telegram_id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM owner_support.ticket_events AS event
+           WHERE event.actor_telegram_id = profile.telegram_id
+              OR event.from_assignee_telegram_id = profile.telegram_id
+              OR event.to_assignee_telegram_id = profile.telegram_id
+         )`,
+      [retentionDays],
+    );
+    return result.rowCount ?? 0;
+  }
+
+  private async upsertTelegramUsername(
+    client: PoolClient,
+    telegramId: string,
+    username?: string | null,
+  ): Promise<void> {
+    await client.query(
+      `INSERT INTO owner_support.telegram_user_profiles (telegram_id, username)
+       VALUES ($1, $2)
+       ON CONFLICT (telegram_id) DO UPDATE
+       SET username = EXCLUDED.username, updated_at = now()`,
+      [telegramId, normalizeTelegramUsername(username)],
+    );
+  }
+
   async addRequesterMessage(input: {
     requesterId: string;
+    requesterUsername?: string | null;
     updateId: string;
     telegramMessageId: string;
     body: string;
@@ -161,6 +243,12 @@ export class TicketService {
       if (Number(control.rows[0]?.recent_count ?? 0) >= maxMessages) {
         return { result: "rate_limited" };
       }
+
+      await this.upsertTelegramUsername(
+        client,
+        input.requesterId,
+        input.requesterUsername,
+      );
 
       const activeResult = await client.query<TicketRow>(
         `SELECT id, requester_telegram_id, status, assignee_telegram_id, created_at, updated_at
@@ -227,7 +315,13 @@ export class TicketService {
       const prefix = ticket.assignee_telegram_id
         ? `Requester added a message to ticket #${ticket.id}.`
         : `New support request in ticket #${ticket.id}.`;
-      const notification = `${prefix}\nRequester ID: ${input.requesterId}\n\n${input.body}`;
+      const requesterUsername = normalizeTelegramUsername(
+        input.requesterUsername,
+      );
+      const requesterIdentity = requesterUsername
+        ? `@${requesterUsername} (ID: ${input.requesterId})`
+        : input.requesterId;
+      const notification = `${prefix}\nRequester: ${requesterIdentity}\n\n${input.body}`;
       for (const recipientId of recipients) {
         await client.query(
           `INSERT INTO owner_support.outbox
@@ -605,8 +699,14 @@ export class TicketService {
   async listInbox(limit = 20, offset = 0): Promise<QueueItem[]> {
     const result = await this.pool.query<QueueItem>(
       `SELECT ticket.id, ticket.status, ticket.assignee_telegram_id,
-              ticket.requester_telegram_id, ticket.updated_at
+              assignee.username AS assignee_username,
+              ticket.requester_telegram_id,
+              requester.username AS requester_username, ticket.updated_at
        FROM owner_support.tickets AS ticket
+       LEFT JOIN owner_support.telegram_user_profiles AS requester
+         ON requester.telegram_id = ticket.requester_telegram_id
+       LEFT JOIN owner_support.telegram_user_profiles AS assignee
+         ON assignee.telegram_id = ticket.assignee_telegram_id
        WHERE ticket.status <> 'resolved'
        ORDER BY CASE ticket.status WHEN 'open' THEN 0 ELSE 1 END, ticket.updated_at ASC
        LIMIT $1 OFFSET $2`,
@@ -620,16 +720,24 @@ export class TicketService {
 
   async getTicket(ticketId: string): Promise<TicketDetails | null> {
     const ticketResult = await this.pool.query<TicketRow>(
-      `SELECT id, requester_telegram_id, status, assignee_telegram_id, created_at, updated_at
-       FROM owner_support.tickets WHERE id = $1`,
+      `SELECT ticket.id, ticket.requester_telegram_id,
+              requester.username AS requester_username, ticket.status,
+              ticket.assignee_telegram_id, assignee.username AS assignee_username,
+              ticket.created_at, ticket.updated_at
+       FROM owner_support.tickets AS ticket
+       LEFT JOIN owner_support.telegram_user_profiles AS requester
+         ON requester.telegram_id = ticket.requester_telegram_id
+       LEFT JOIN owner_support.telegram_user_profiles AS assignee
+         ON assignee.telegram_id = ticket.assignee_telegram_id
+       WHERE ticket.id = $1`,
       [ticketId],
     );
     const ticket = ticketResult.rows[0];
     if (!ticket) return null;
     const messageResult = await this.pool.query<MessageRow>(
       `SELECT recent.id, recent.ticket_id, recent.sender_telegram_id,
-              recent.sender_role, recent.body, recent.telegram_message_id,
-              recent.created_at
+              sender.username AS sender_username, recent.sender_role,
+              recent.body, recent.telegram_message_id, recent.created_at
        FROM (
          SELECT id, ticket_id, sender_telegram_id, sender_role, body,
                 telegram_message_id, telegram_update_id, created_at
@@ -638,16 +746,27 @@ export class TicketService {
          ORDER BY telegram_update_id DESC NULLS LAST, created_at DESC, id DESC
          LIMIT 20
        ) AS recent
+       LEFT JOIN owner_support.telegram_user_profiles AS sender
+         ON sender.telegram_id = recent.sender_telegram_id
        ORDER BY recent.telegram_update_id ASC NULLS FIRST,
                 recent.created_at ASC, recent.id ASC`,
       [ticketId],
     );
     const eventResult = await this.pool.query<TicketEventRow>(
-      `SELECT actor_telegram_id, event_type, from_assignee_telegram_id,
-              to_assignee_telegram_id, created_at
-       FROM owner_support.ticket_events
-       WHERE ticket_id = $1
-       ORDER BY created_at DESC, id DESC
+      `SELECT event.actor_telegram_id, actor.username AS actor_username,
+              event.event_type, event.from_assignee_telegram_id,
+              former_assignee.username AS from_assignee_username,
+              event.to_assignee_telegram_id,
+              new_assignee.username AS to_assignee_username, event.created_at
+       FROM owner_support.ticket_events AS event
+       LEFT JOIN owner_support.telegram_user_profiles AS actor
+         ON actor.telegram_id = event.actor_telegram_id
+       LEFT JOIN owner_support.telegram_user_profiles AS former_assignee
+         ON former_assignee.telegram_id = event.from_assignee_telegram_id
+       LEFT JOIN owner_support.telegram_user_profiles AS new_assignee
+         ON new_assignee.telegram_id = event.to_assignee_telegram_id
+       WHERE event.ticket_id = $1
+       ORDER BY event.created_at DESC, event.id DESC
        LIMIT 10`,
       [ticketId],
     );
@@ -656,6 +775,80 @@ export class TicketService {
       messages: messageResult.rows,
       events: eventResult.rows.reverse(),
     };
+  }
+
+  async recordStaffNotificationMessage(
+    ticketId: string,
+    recipientId: string,
+    telegramMessageId: string,
+    inlineKeyboard: unknown,
+  ): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO owner_support.staff_notification_messages
+         (ticket_id, recipient_telegram_id, telegram_message_id, inline_keyboard)
+       VALUES ($1, $2, $3, $4::jsonb)
+       ON CONFLICT DO NOTHING`,
+      [
+        ticketId,
+        recipientId,
+        telegramMessageId,
+        JSON.stringify(inlineKeyboard),
+      ],
+    );
+  }
+
+  async replaceStaffTicketButtons(
+    recipientId: string,
+    telegramMessageId: string,
+    ticketIds: readonly string[],
+    inlineKeyboard: unknown,
+  ): Promise<void> {
+    await inTransaction(this.pool, async (client) => {
+      await client.query(
+        `DELETE FROM owner_support.staff_notification_messages
+         WHERE recipient_telegram_id = $1 AND telegram_message_id = $2`,
+        [recipientId, telegramMessageId],
+      );
+      await client.query(
+        `INSERT INTO owner_support.staff_notification_messages
+           (ticket_id, recipient_telegram_id, telegram_message_id,
+            inline_keyboard)
+         SELECT ids.ticket_id, $1, $2, $4::jsonb
+         FROM unnest($3::bigint[]) AS ids(ticket_id)`,
+        [
+          recipientId,
+          telegramMessageId,
+          [...new Set(ticketIds)],
+          JSON.stringify(inlineKeyboard),
+        ],
+      );
+    });
+  }
+
+  async updateStaffTicketButtonMarkup(
+    recipientId: string,
+    telegramMessageId: string,
+    inlineKeyboard: unknown,
+  ): Promise<void> {
+    await this.pool.query(
+      `UPDATE owner_support.staff_notification_messages
+       SET inline_keyboard = $3::jsonb
+       WHERE recipient_telegram_id = $1 AND telegram_message_id = $2`,
+      [recipientId, telegramMessageId, JSON.stringify(inlineKeyboard)],
+    );
+  }
+
+  async getStaffNotificationMessages(
+    ticketId: string,
+  ): Promise<StaffNotificationMessage[]> {
+    const result = await this.pool.query<StaffNotificationMessage>(
+      `SELECT recipient_telegram_id, telegram_message_id, inline_keyboard
+       FROM owner_support.staff_notification_messages
+       WHERE ticket_id = $1
+       ORDER BY created_at, recipient_telegram_id, telegram_message_id`,
+      [ticketId],
+    );
+    return result.rows;
   }
 
   async claimOutboxItem(): Promise<OutboxItem | null> {

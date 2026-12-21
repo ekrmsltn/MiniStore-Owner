@@ -4,16 +4,18 @@ PostgreSQL is the source of truth. Every support-bot table is under the isolated
 
 ## Tables
 
-| Table                         | Purpose                                                                                                                                             |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tickets`                     | Requester, workflow state, current assignee, and lifecycle timestamps. A partial unique index allows at most one non-resolved ticket per requester. |
-| `messages`                    | Requester/staff message text. `telegram_update_id` is unique for inbound/outbound command idempotency; child rows are removed with their ticket.    |
-| `blocked_requesters`          | Current owner-managed intake blocks. This row remains until unblocked.                                                                              |
-| `ticket_events`               | Claim, handover, queued-reply, and resolution history. Events cascade when their ticket is deleted.                                                 |
-| `outbox`                      | Durable private staff notifications and requester replies awaiting Telegram delivery; delivered/expired message bodies are cleared.                 |
-| `telegram_updates`            | Durable inbound long-polling updates, lease/retry state, and processing metadata. Processed/expired update JSON is cleared.                         |
-| `requester_moderation_events` | Durable `blocked`/`unblocked` actions with actor and time.                                                                                          |
-| `schema_migrations`           | Schema version marker and initialization timestamp.                                                                                                 |
+| Table                         | Purpose                                                                                                                                                |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `tickets`                     | Requester, workflow state, current assignee, and lifecycle timestamps. A partial unique index allows at most one non-resolved ticket per requester.    |
+| `messages`                    | Requester/staff message text. `telegram_update_id` is unique for inbound/outbound command idempotency; child rows are removed with their ticket.       |
+| `blocked_requesters`          | Current owner-managed intake blocks. This row remains until unblocked.                                                                                 |
+| `ticket_events`               | Claim, handover, queued-reply, and resolution history. Events cascade when their ticket is deleted.                                                    |
+| `outbox`                      | Durable private staff notifications and requester replies awaiting Telegram delivery; delivered/expired message bodies are cleared.                    |
+| `staff_notification_messages` | Telegram message IDs and button layouts for staff views, allowing claim controls to update without disturbing other ticket buttons.                    |
+| `telegram_user_profiles`      | Current Telegram usernames, used alongside numeric IDs in staff-only ticket views and removed after retention when no retained ticket references them. |
+| `telegram_updates`            | Durable inbound long-polling updates, lease/retry state, and processing metadata. Processed/expired update JSON is cleared.                            |
+| `requester_moderation_events` | Durable `blocked`/`unblocked` actions with actor and time.                                                                                             |
+| `schema_migrations`           | Schema version marker and initialization timestamp.                                                                                                    |
 
 Important domain operations—request intake, claim, reply, resolution, handover, and moderation—use PostgreSQL transactions. Database locks/constraints enforce concurrency and uniqueness, rather than relying only on in-process state.
 
@@ -33,4 +35,4 @@ Keep all schema changes within `owner_support` unless a separately reviewed requ
 
 ## Data lifecycle
 
-`TICKET_RETENTION_DAYS` defaults to 180. The retention worker deletes only resolved tickets old enough and with no non-terminal undelivered outbox entry; dead-lettered deliveries no longer block cleanup. Dependent ticket messages and ticket events are deleted through foreign-key cascades. Failed queue payloads are cleared after 30 days, while processed/dead-lettered inbound queue metadata is deleted after a further 30 days. It separately removes old requester moderation events. Open/claimed/waiting tickets remain until resolved, and active blocked-requester rows are not automatically expired. See [Operations and privacy](operations.md) for backup and disclosure considerations.
+`TICKET_RETENTION_DAYS` defaults to 180. The retention worker deletes only resolved tickets old enough and with no non-terminal undelivered outbox entry; dead-lettered deliveries no longer block cleanup. Dependent ticket messages and ticket events are deleted through foreign-key cascades. Failed queue payloads are cleared after 30 days, while processed/dead-lettered inbound queue metadata is deleted after a further 30 days. It separately removes old requester moderation events and usernames that have aged past retention and are no longer referenced by retained tickets. Open/claimed/waiting tickets remain until resolved, and active blocked-requester rows are not automatically expired. See [Operations and privacy](operations.md) for backup and disclosure considerations.

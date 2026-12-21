@@ -49,10 +49,17 @@ export async function runTicketRetentionWorker(
       const deleted = await tickets.deleteExpiredResolvedTickets(retentionDays);
       const deletedModerationEvents =
         await tickets.deleteExpiredRequesterModerationEvents(retentionDays);
-      if (deleted > 0 || deletedModerationEvents > 0) {
+      const deletedTelegramUserProfiles =
+        await tickets.deleteExpiredTelegramUserProfiles(retentionDays);
+      if (
+        deleted > 0 ||
+        deletedModerationEvents > 0 ||
+        deletedTelegramUserProfiles > 0
+      ) {
         console.info("Expired support data was removed", {
           deleted,
           deletedModerationEvents,
+          deletedTelegramUserProfiles,
           retentionDays,
         });
       }

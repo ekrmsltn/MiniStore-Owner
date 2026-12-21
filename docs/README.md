@@ -30,6 +30,6 @@ The root [README](../README.md) is the quick-start and command reference. For au
 | `src/outbox.ts`                             | Send persisted staff notifications and requester replies through Telegram.                                         |
 | `src/polling.ts`, `src/update-queue.ts`     | Long-polling transport and durable inbound-update queue.                                                           |
 | `src/webhook.ts`                            | Webhook HTTP server, payload checks, secret validation, and health endpoints.                                      |
-| `src/retention-worker.ts`                   | Scheduled deletion of expired resolved-ticket and moderation-event data.                                           |
+| `src/retention-worker.ts`                   | Scheduled deletion of expired tickets, moderation events, and unreferenced username profiles.                      |
 | `src/db.ts`, `scripts/initialize-schema.ts` | PostgreSQL pool/transactions, schema initialization, and readiness checks.                                         |
 | `tests/`                                    | Unit and service-level tests using Vitest.                                                                         |

@@ -61,6 +61,33 @@ describe("delivery outbox worker", () => {
     expect(tickets.markOutboxDelivered).toHaveBeenCalledWith(targetedItem);
   });
 
+  it("records sent staff notification message references", async () => {
+    const controller = new AbortController();
+    const notification = {
+      ...outboxItem,
+      kind: "staff_notification" as const,
+    };
+    const recordStaffNotificationMessage = vi.fn();
+    const tickets = {
+      claimOutboxItem: vi.fn().mockResolvedValue(notification),
+      recordStaffNotificationMessage,
+      markOutboxDelivered: vi.fn(async () => controller.abort()),
+      retryOutbox: vi.fn(),
+    } as unknown as TicketService;
+    const sendMessage = vi.fn().mockResolvedValue({ message_id: 45 });
+    const bot = { api: { sendMessage } } as unknown as Bot;
+
+    await runOutbox(bot, tickets, controller.signal);
+
+    expect(recordStaffNotificationMessage).toHaveBeenCalledWith(
+      "8",
+      "100",
+      "45",
+      [[{ text: "Claim ticket", callback_data: "claim:8" }]],
+    );
+    expect(tickets.markOutboxDelivered).toHaveBeenCalledWith(notification);
+  });
+
   it("records failed Telegram sends for retry instead of losing the delivery", async () => {
     const controller = new AbortController();
     const tickets = {

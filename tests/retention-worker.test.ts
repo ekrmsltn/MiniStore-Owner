@@ -39,4 +39,40 @@ describe("ticket retention worker", () => {
     warn.mockRestore();
     error.mockRestore();
   });
+
+  it("prunes expired unreferenced usernames using ticket retention", async () => {
+    const controller = new AbortController();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const inboundUpdates = {
+      expireOldUpdates: vi
+        .fn()
+        .mockResolvedValue({ deadLettered: 0, deleted: 0 }),
+    } as unknown as InboundUpdateQueue;
+    const deleteExpiredTelegramUserProfiles = vi.fn(async () => {
+      controller.abort();
+      return 2;
+    });
+    const tickets = {
+      expireOldOutboxItems: vi.fn().mockResolvedValue(0),
+      deleteExpiredResolvedTickets: vi.fn().mockResolvedValue(0),
+      deleteExpiredRequesterModerationEvents: vi.fn().mockResolvedValue(0),
+      deleteExpiredTelegramUserProfiles,
+    } as unknown as TicketService;
+
+    await runTicketRetentionWorker(
+      tickets,
+      inboundUpdates,
+      180,
+      controller.signal,
+    );
+
+    expect(deleteExpiredTelegramUserProfiles).toHaveBeenCalledWith(180);
+    expect(info).toHaveBeenCalledWith("Expired support data was removed", {
+      deleted: 0,
+      deletedModerationEvents: 0,
+      deletedTelegramUserProfiles: 2,
+      retentionDays: 180,
+    });
+    info.mockRestore();
+  });
 });

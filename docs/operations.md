@@ -1,6 +1,6 @@
 # Operations and privacy
 
-This is a private support service that stores requester identifiers and message text. Decide who may access the database and bot token, configure database and backup retention deliberately, and provide requester disclosures suitable for your organization before accepting real support conversations. Ticket text is not sent to an AI service.
+This is a private support service that stores requester identifiers, Telegram usernames, and message text. Decide who may access the database and bot token, configure database and backup retention deliberately, and provide requester disclosures suitable for your organization before accepting real support conversations. Ticket text is not sent to an AI service.
 
 ## Production setup checklist
 
@@ -17,9 +17,9 @@ This is a private support service that stores requester identifiers and message 
 
 ## Data and access
 
-- PostgreSQL contains Telegram IDs, ticket states, message bodies, staff assignments, delivery metadata, and moderation records. Authorized database users and configured staff may have access to ticket content.
+- PostgreSQL contains Telegram IDs and usernames, ticket states, message bodies, staff assignments, delivery metadata, and moderation records. Authorized database users and configured staff may have access to ticket content.
 - No AI provider is configured or called by the application; ticket text is not sent to an AI service. Requester-facing `/start`, `/help`, and message acknowledgements are intentionally brief and do not provide a full storage or retention notice; provide any additional disclosure required by your organization or applicable rules before accepting real support messages.
-- The default ticket retention is 180 days. Only resolved tickets old enough and without non-terminal pending outbox deliveries are removed; open/claimed/waiting tickets remain. Queue payloads are cleared after 30 days, and dead-lettered deliveries no longer block resolved-ticket cleanup. Old moderation events are removed, but a current block row remains until the owner unblocks the requester.
+- The default ticket retention is 180 days. Only resolved tickets old enough and without non-terminal pending outbox deliveries are removed; open/claimed/waiting tickets remain. Unreferenced usernames are removed after the same retention period. Queue payloads are cleared after 30 days, and dead-lettered deliveries no longer block resolved-ticket cleanup. Old moderation events are removed, but a current block row remains until the owner unblocks the requester.
 - Backups may preserve records after application-level deletion under the database provider's backup policy. Define backup expiration separately.
 - Avoid passwords, payment-card details, access tokens, and other secrets in messages.
 

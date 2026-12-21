@@ -34,7 +34,8 @@ function formatReplyToPrompt(
     "Reply to this requester message:",
     `Ticket ID: #${ticketId}`,
     `Message ID: #${message.id}`,
-    `Requester: ${message.body}`,
+    `Requester: ${formatTelegramIdentity(message.sender_telegram_id, message.sender_username)}`,
+    `Message: ${message.body}`,
     "",
     "Send this command, replacing the example reply:",
     `/replyto ${ticketId} ${message.id} Your reply here`,
@@ -54,6 +55,7 @@ function commandArguments(ctx: Context): string {
 async function staffIdOrReply(
   ctx: Context,
   config: Config,
+  tickets: TicketService,
 ): Promise<string | null> {
   if (!isPrivate(ctx)) return null;
   const userId = ctx.from?.id.toString();
@@ -61,7 +63,53 @@ async function staffIdOrReply(
     await ctx.reply("That command is available to the support team only.");
     return null;
   }
+  await rememberTelegramUsername(tickets, ctx.from!);
   return userId;
+}
+
+function formatTelegramIdentity(
+  telegramId: string | null,
+  username: string | null | undefined,
+): string {
+  if (!telegramId) return "unassigned";
+  const cleanUsername = username?.trim().replace(/^@/, "");
+  return cleanUsername
+    ? `@${cleanUsername} (ID: ${telegramId})`
+    : `ID: ${telegramId}`;
+}
+
+async function rememberTelegramUsername(
+  tickets: TicketService,
+  user: { id: number; username?: string },
+): Promise<void> {
+  if (typeof tickets.recordTelegramUsername !== "function") return;
+  try {
+    await tickets.recordTelegramUsername(user.id.toString(), user.username);
+  } catch (error) {
+    console.error("Telegram username could not be saved", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+  }
+}
+
+async function getTelegramIdentity(
+  tickets: TicketService,
+  telegramId: string,
+): Promise<string> {
+  if (typeof tickets.getTelegramUsername !== "function") {
+    return formatTelegramIdentity(telegramId, null);
+  }
+  try {
+    return formatTelegramIdentity(
+      telegramId,
+      await tickets.getTelegramUsername(telegramId),
+    );
+  } catch (error) {
+    console.error("Telegram username could not be loaded", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+    return formatTelegramIdentity(telegramId, null);
+  }
 }
 
 function statusLabel(item: QueueItem): string {
@@ -76,9 +124,9 @@ function formatQueue(items: QueueItem[], page: number): string {
   }
   const lines = items.map((item) => {
     const assigned = item.assignee_telegram_id
-      ? `assigned to ${item.assignee_telegram_id}`
+      ? `assigned to ${formatTelegramIdentity(item.assignee_telegram_id, item.assignee_username)}`
       : "unclaimed";
-    return `#${item.id} — ${statusLabel(item)}; ${assigned}; requester ${item.requester_telegram_id}`;
+    return `#${item.id} — ${statusLabel(item)}; ${assigned}; requester ${formatTelegramIdentity(item.requester_telegram_id, item.requester_username)}`;
   });
   return `Active tickets (page ${page}; oldest first):\n${lines.join("\n")}\n\nChoose a ticket below:`;
 }
@@ -98,6 +146,40 @@ function queueKeyboard(items: QueueItem[], page: number): InlineKeyboard {
     keyboard.text("Next →", `ticket:inbox:${page + 1}`);
   }
   return keyboard;
+}
+
+function claimableQueueTicketIds(items: readonly QueueItem[]): string[] {
+  return items
+    .filter((item) => item.status === "open" && !item.assignee_telegram_id)
+    .map((item) => item.id);
+}
+
+function claimableTicketId(details: TicketDetails): string[] {
+  return details.ticket.status === "open" &&
+    !details.ticket.assignee_telegram_id
+    ? [details.ticket.id]
+    : [];
+}
+
+async function replaceTrackedTicketButtons(
+  tickets: TicketService,
+  recipientId: string,
+  telegramMessageId: string,
+  ticketIds: readonly string[],
+  keyboard: InlineKeyboard,
+): Promise<void> {
+  try {
+    await tickets.replaceStaffTicketButtons(
+      recipientId,
+      telegramMessageId,
+      ticketIds,
+      keyboard.inline_keyboard,
+    );
+  } catch (error) {
+    console.error("Staff ticket buttons could not be tracked", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+  }
 }
 
 function ticketKeyboard(
@@ -145,33 +227,151 @@ function staffStartKeyboard(): InlineKeyboard {
     .text("❓ Commands", "start:commands");
 }
 
+function claimedButtonText(claimer: NonNullable<Context["from"]>): string {
+  const username = claimer.username
+    ? `@${claimer.username}`
+    : claimer.first_name.slice(0, 32);
+  return `✅ ${username} (ID: ${claimer.id})`;
+}
+
+function claimedTicketKeyboard(
+  inlineKeyboard: unknown,
+  ticketId: string,
+  claimer: NonNullable<Context["from"]>,
+): InlineKeyboard["inline_keyboard"] | null {
+  if (!Array.isArray(inlineKeyboard)) return null;
+  let changed = false;
+  const updatedKeyboard = (
+    inlineKeyboard as InlineKeyboard["inline_keyboard"]
+  ).map((row) =>
+    row.map((button) => {
+      const callbackData =
+        "callback_data" in button ? button.callback_data : undefined;
+      if (
+        callbackData !== `claim:${ticketId}` &&
+        callbackData !== `claim:status:${ticketId}` &&
+        !callbackData?.startsWith(`ticket:claim:${ticketId}:`)
+      ) {
+        return button;
+      }
+      changed = true;
+      return {
+        ...button,
+        text: claimedButtonText(claimer),
+        callback_data: `claim:status:${ticketId}`,
+      } as typeof button;
+    }),
+  );
+  return changed ? updatedKeyboard : null;
+}
+
+async function updateClaimNotificationButtons(
+  ctx: Context,
+  tickets: TicketService,
+  ticketId: string,
+  includeCurrentNotification: boolean,
+): Promise<void> {
+  try {
+    const notifications = await tickets.getStaffNotificationMessages(ticketId);
+    if (includeCurrentNotification && ctx.callbackQuery?.message) {
+      const currentRecipientId = ctx.callbackQuery.message.chat.id.toString();
+      const currentMessageId = ctx.callbackQuery.message.message_id.toString();
+      if (
+        !notifications.some(
+          (notification) =>
+            notification.recipient_telegram_id === currentRecipientId &&
+            notification.telegram_message_id === currentMessageId,
+        )
+      ) {
+        notifications.push({
+          recipient_telegram_id: currentRecipientId,
+          telegram_message_id: currentMessageId,
+          inline_keyboard: [
+            [{ text: "Claim ticket", callback_data: `claim:${ticketId}` }],
+          ],
+        });
+      }
+    }
+    const uniqueNotifications = new Map(
+      notifications.map((notification) => [
+        `${notification.recipient_telegram_id}:${notification.telegram_message_id}`,
+        notification,
+      ]),
+    );
+    const updates = await Promise.allSettled(
+      [...uniqueNotifications.values()].map(async (notification) => {
+        const inlineKeyboard = claimedTicketKeyboard(
+          notification.inline_keyboard,
+          ticketId,
+          ctx.from!,
+        );
+        if (!inlineKeyboard) return;
+        await ctx.api.editMessageReplyMarkup(
+          notification.recipient_telegram_id,
+          Number(notification.telegram_message_id),
+          { reply_markup: { inline_keyboard: inlineKeyboard } },
+        );
+        await tickets.updateStaffTicketButtonMarkup(
+          notification.recipient_telegram_id,
+          notification.telegram_message_id,
+          inlineKeyboard,
+        );
+      }),
+    );
+    const failures = updates.flatMap((update) =>
+      update.status === "rejected"
+        ? [
+            update.reason instanceof Error
+              ? update.reason.message.slice(0, 200)
+              : "Unknown error",
+          ]
+        : [],
+    );
+    if (failures.length > 0) {
+      console.error("Some claimed ticket notifications could not be updated", {
+        ticketId,
+        failures,
+      });
+    }
+  } catch (error) {
+    console.error("Claim notification buttons could not be updated", {
+      ticketId,
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+  }
+}
+
 function formatTicket(details: TicketDetails): string {
   const { ticket, messages } = details;
   const header = [
     `Ticket #${ticket.id} — ${formatTicketStatus(ticket.status)}`,
-    `Requester: ${ticket.requester_telegram_id}`,
-    `Assignee: ${ticket.assignee_telegram_id ?? "unassigned"}`,
+    `Requester: ${formatTelegramIdentity(ticket.requester_telegram_id, ticket.requester_username)}`,
+    `Assignee: ${formatTelegramIdentity(ticket.assignee_telegram_id, ticket.assignee_username)}`,
   ].join("\n");
   const content = messages.map((message) => {
     const sender = message.sender_role === "staff" ? "Support" : "Requester";
+    const senderIdentity = formatTelegramIdentity(
+      message.sender_telegram_id,
+      message.sender_username,
+    );
     const body =
       message.body.length > 500
         ? `${message.body.slice(0, 500)}…`
         : message.body;
-    return `Message #${message.id} — ${sender}: ${body}`;
+    return `Message #${message.id} — ${sender}: ${senderIdentity} — ${body}`;
   });
   let output = header;
   if (details.events.length > 0) {
     const activity = details.events.map((event) => {
       switch (event.event_type) {
         case "claimed":
-          return `Claimed by ${event.actor_telegram_id}`;
+          return `Claimed by ${formatTelegramIdentity(event.actor_telegram_id, event.actor_username)}`;
         case "handed_over":
-          return `Transferred by ${event.actor_telegram_id}: ${event.from_assignee_telegram_id ?? "unassigned"} → ${event.to_assignee_telegram_id ?? "unassigned"}`;
+          return `Transferred by ${formatTelegramIdentity(event.actor_telegram_id, event.actor_username)}: ${formatTelegramIdentity(event.from_assignee_telegram_id, event.from_assignee_username)} → ${formatTelegramIdentity(event.to_assignee_telegram_id, event.to_assignee_username)}`;
         case "reply_queued":
-          return `Reply queued by ${event.actor_telegram_id}`;
+          return `Reply queued by ${formatTelegramIdentity(event.actor_telegram_id, event.actor_username)}`;
         case "resolved":
-          return `Resolved by ${event.actor_telegram_id}`;
+          return `Resolved by ${formatTelegramIdentity(event.actor_telegram_id, event.actor_username)}`;
       }
     });
     output += `\n\nRecent staff activity:\n${activity.join("\n")}`;
@@ -196,6 +396,7 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
     const userId = ctx.from?.id.toString();
     if (!userId) return;
     if (isStaff(userId, config.staffIds)) {
+      await rememberTelegramUsername(tickets, ctx.from!);
       await ctx.reply("Support inbox ready.", {
         reply_markup: staffStartKeyboard(),
       });
@@ -210,6 +411,9 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
     if (!isPrivate(ctx)) return;
     const userId = ctx.from?.id.toString();
     if (!userId) return;
+    if (isStaff(userId, config.staffIds)) {
+      await rememberTelegramUsername(tickets, ctx.from!);
+    }
     await ctx.reply(
       isStaff(userId, config.staffIds)
         ? staffHelp(config, userId)
@@ -218,7 +422,7 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
   });
 
   bot.command("inbox", async (ctx) => {
-    const staffId = await staffIdOrReply(ctx, config);
+    const staffId = await staffIdOrReply(ctx, config, tickets);
     if (!staffId) return;
     const page = parseInboxPage(commandArguments(ctx));
     if (!page) {
@@ -226,32 +430,46 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
       return;
     }
     const items = await tickets.listInbox(20, (page - 1) * 20);
-    await ctx.reply(
+    const keyboard = queueKeyboard(items, page);
+    const message = await ctx.reply(
       formatQueue(items, page),
-      items.length > 0 || page > 1
-        ? { reply_markup: queueKeyboard(items, page) }
-        : {},
+      items.length > 0 || page > 1 ? { reply_markup: keyboard } : {},
+    );
+    await replaceTrackedTicketButtons(
+      tickets,
+      message.chat.id.toString(),
+      message.message_id.toString(),
+      claimableQueueTicketIds(items),
+      keyboard,
     );
   });
 
   bot.command("open", async (ctx) => {
-    if (!(await staffIdOrReply(ctx, config))) return;
+    if (!(await staffIdOrReply(ctx, config, tickets))) return;
     const ticketId = parseTicketId(commandArguments(ctx));
     if (!ticketId) {
       await ctx.reply("Usage: /open <ticket_id>");
       return;
     }
     const details = await tickets.getTicket(ticketId);
-    await ctx.reply(
+    const keyboard = details
+      ? ticketKeyboard(details, 1, ctx.from!.id.toString())
+      : new InlineKeyboard();
+    const message = await ctx.reply(
       details ? formatTicket(details) : `Ticket #${ticketId} was not found.`,
-      details
-        ? { reply_markup: ticketKeyboard(details, 1, ctx.from!.id.toString()) }
-        : {},
+      details ? { reply_markup: keyboard } : {},
+    );
+    await replaceTrackedTicketButtons(
+      tickets,
+      message.chat.id.toString(),
+      message.message_id.toString(),
+      details ? claimableTicketId(details) : [],
+      keyboard,
     );
   });
 
   bot.command("claim", async (ctx) => {
-    const staffId = await staffIdOrReply(ctx, config);
+    const staffId = await staffIdOrReply(ctx, config, tickets);
     if (!staffId) return;
     const ticketId = parseTicketId(commandArguments(ctx));
     if (!ticketId) {
@@ -259,6 +477,9 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
       return;
     }
     const result = await tickets.claim(ticketId, staffId);
+    if (result.result === "claimed" || result.result === "already_mine") {
+      await updateClaimNotificationButtons(ctx, tickets, ticketId, false);
+    }
     const response = {
       claimed: `You claimed ticket #${ticketId}.`,
       already_mine: `Ticket #${ticketId} is already assigned to you.`,
@@ -270,7 +491,7 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
   });
 
   bot.command("reply", async (ctx) => {
-    const staffId = await staffIdOrReply(ctx, config);
+    const staffId = await staffIdOrReply(ctx, config, tickets);
     if (!staffId) return;
     const reply = parseReply(commandArguments(ctx));
     if (!reply) {
@@ -300,7 +521,7 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
   });
 
   bot.command("replyto", async (ctx) => {
-    const staffId = await staffIdOrReply(ctx, config);
+    const staffId = await staffIdOrReply(ctx, config, tickets);
     if (!staffId) return;
     const reply = parseReplyTo(commandArguments(ctx));
     if (!reply) {
@@ -329,7 +550,7 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
   });
 
   bot.command("resolve", async (ctx) => {
-    const staffId = await staffIdOrReply(ctx, config);
+    const staffId = await staffIdOrReply(ctx, config, tickets);
     if (!staffId) return;
     const ticketId = parseTicketId(commandArguments(ctx));
     if (!ticketId) {
@@ -347,7 +568,7 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
   });
 
   bot.command("handover", async (ctx) => {
-    const staffId = await staffIdOrReply(ctx, config);
+    const staffId = await staffIdOrReply(ctx, config, tickets);
     if (!staffId) return;
     const args = commandArguments(ctx).split(/\s+/);
     const [rawTicketId, rawTargetId] = args;
@@ -364,9 +585,10 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
       ownerId: config.ownerId,
       staffIds: config.staffIds,
     });
+    const targetIdentity = await getTelegramIdentity(tickets, targetStaffId);
     const response = {
-      handed_over: `Ticket #${ticketId} was handed over and the supporter was notified.`,
-      already_assigned: `Ticket #${ticketId} is already assigned to that supporter.`,
+      handed_over: `Ticket #${ticketId} was handed over to ${targetIdentity}, who was notified.`,
+      already_assigned: `Ticket #${ticketId} is already assigned to ${targetIdentity}.`,
       not_found: `Ticket #${ticketId} was not found.`,
       resolved: `Ticket #${ticketId} is already resolved.`,
       not_authorized: `Only the current assignee or owner can hand over ticket #${ticketId}.`,
@@ -381,7 +603,7 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
     ["unblock", false],
   ] as const) {
     bot.command(command, async (ctx) => {
-      const staffId = await staffIdOrReply(ctx, config);
+      const staffId = await staffIdOrReply(ctx, config, tickets);
       if (!staffId) return;
       if (staffId !== config.ownerId) {
         await ctx.reply(
@@ -404,10 +626,11 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
         config.ownerId,
         blocked,
       );
+      const requesterIdentity = await getTelegramIdentity(tickets, targetId);
       await ctx.reply(
         changed
-          ? `Requester ${targetId} ${blocked ? "blocked" : "unblocked"}.`
-          : `Requester ${targetId} was already ${blocked ? "blocked" : "unblocked"}.`,
+          ? `Requester ${requesterIdentity} ${blocked ? "blocked" : "unblocked"}.`
+          : `Requester ${requesterIdentity} was already ${blocked ? "blocked" : "unblocked"}.`,
       );
     });
   }
@@ -416,6 +639,7 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
     const data = ctx.callbackQuery.data;
     const startAction = data.match(/^start:(contact|help|inbox|commands)$/);
     const claimNotification = data.match(/^claim:(\d{1,19})$/);
+    const claimedStatusAction = data.match(/^claim:status:([1-9]\d{0,18})$/);
     const replyToAction = data.match(
       /^ticket:reply:([1-9]\d{0,18}):([1-9]\d{0,18})$/,
     );
@@ -436,6 +660,7 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
         });
         return;
       }
+      if (isStaffAccount) await rememberTelegramUsername(tickets, ctx.from);
       await ctx.answerCallbackQuery();
       if (action === "contact") {
         await ctx.reply(
@@ -447,14 +672,27 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
         await ctx.reply(staffHelp(config, userId));
       } else {
         const items = await tickets.listInbox(20, 0);
-        await ctx.reply(
+        const keyboard = queueKeyboard(items, 1);
+        const message = await ctx.reply(
           formatQueue(items, 1),
-          items.length > 0 ? { reply_markup: queueKeyboard(items, 1) } : {},
+          items.length > 0 ? { reply_markup: keyboard } : {},
+        );
+        await replaceTrackedTicketButtons(
+          tickets,
+          message.chat.id.toString(),
+          message.message_id.toString(),
+          claimableQueueTicketIds(items),
+          keyboard,
         );
       }
       return;
     }
-    if (!claimNotification && !ticketAction && !replyToAction) {
+    if (
+      !claimNotification &&
+      !claimedStatusAction &&
+      !ticketAction &&
+      !replyToAction
+    ) {
       await ctx.answerCallbackQuery({
         text: "This button is no longer available.",
       });
@@ -467,6 +705,13 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
     ) {
       await ctx.answerCallbackQuery({
         text: "Only support staff can use this button.",
+      });
+      return;
+    }
+    await rememberTelegramUsername(tickets, ctx.from);
+    if (claimedStatusAction) {
+      await ctx.answerCallbackQuery({
+        text: "This ticket has already been claimed.",
       });
       return;
     }
@@ -517,11 +762,17 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
       }
       const items = await tickets.listInbox(20, (page - 1) * 20);
       await ctx.answerCallbackQuery();
+      const keyboard = queueKeyboard(items, page);
       await ctx.editMessageText(
         formatQueue(items, page),
-        items.length > 0 || page > 1
-          ? { reply_markup: queueKeyboard(items, page) }
-          : {},
+        items.length > 0 || page > 1 ? { reply_markup: keyboard } : {},
+      );
+      await replaceTrackedTicketButtons(
+        tickets,
+        ctx.callbackQuery.message!.chat.id.toString(),
+        ctx.callbackQuery.message!.message_id.toString(),
+        claimableQueueTicketIds(items),
+        keyboard,
       );
       return;
     }
@@ -544,9 +795,17 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
         return;
       }
       await ctx.answerCallbackQuery();
+      const keyboard = ticketKeyboard(details, page, userId);
       await ctx.editMessageText(formatTicket(details), {
-        reply_markup: ticketKeyboard(details, page, userId),
+        reply_markup: keyboard,
       });
+      await replaceTrackedTicketButtons(
+        tickets,
+        ctx.callbackQuery.message!.chat.id.toString(),
+        ctx.callbackQuery.message!.message_id.toString(),
+        claimableTicketId(details),
+        keyboard,
+      );
       return;
     }
 
@@ -565,9 +824,25 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
       ) {
         const details = await tickets.getTicket(ticketId);
         if (details) {
+          const keyboard = ticketKeyboard(details, page, userId);
           await ctx.editMessageText(formatTicket(details), {
-            reply_markup: ticketKeyboard(details, page, userId),
+            reply_markup: keyboard,
           });
+          await replaceTrackedTicketButtons(
+            tickets,
+            ctx.callbackQuery.message!.chat.id.toString(),
+            ctx.callbackQuery.message!.message_id.toString(),
+            claimableTicketId(details),
+            keyboard,
+          );
+        } else {
+          await replaceTrackedTicketButtons(
+            tickets,
+            ctx.callbackQuery.message!.chat.id.toString(),
+            ctx.callbackQuery.message!.message_id.toString(),
+            [],
+            new InlineKeyboard(),
+          );
         }
       }
       return;
@@ -583,13 +858,37 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
         not_found: "This ticket no longer exists.",
       }[result.result];
       await ctx.answerCallbackQuery({ text: callbackText });
+      if (result.result === "claimed" || result.result === "already_mine") {
+        await updateClaimNotificationButtons(
+          ctx,
+          tickets,
+          ticketId,
+          Boolean(claimNotification),
+        );
+      }
       if (!claimNotification) {
         if (result.result === "claimed" || result.result === "already_mine") {
           const details = await tickets.getTicket(ticketId);
           if (details) {
+            const keyboard = ticketKeyboard(details, page, userId);
             await ctx.editMessageText(formatTicket(details), {
-              reply_markup: ticketKeyboard(details, page, userId),
+              reply_markup: keyboard,
             });
+            await replaceTrackedTicketButtons(
+              tickets,
+              ctx.callbackQuery.message!.chat.id.toString(),
+              ctx.callbackQuery.message!.message_id.toString(),
+              claimableTicketId(details),
+              keyboard,
+            );
+          } else {
+            await replaceTrackedTicketButtons(
+              tickets,
+              ctx.callbackQuery.message!.chat.id.toString(),
+              ctx.callbackQuery.message!.message_id.toString(),
+              [],
+              new InlineKeyboard(),
+            );
           }
         }
         return;
@@ -602,6 +901,7 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
     if (!isPrivate(ctx)) return;
     const userId = ctx.from.id.toString();
     if (isStaff(userId, config.staffIds)) {
+      await rememberTelegramUsername(tickets, ctx.from);
       await ctx.reply(
         `Use /inbox or /help to manage support tickets.\n\n${staffHelp(config, userId)}`,
       );
@@ -623,6 +923,7 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
 
     const result = await tickets.addRequesterMessage({
       requesterId: userId,
+      requesterUsername: ctx.from.username ?? null,
       updateId: ctx.update.update_id.toString(),
       telegramMessageId: ctx.message.message_id.toString(),
       body,
@@ -655,6 +956,9 @@ export function createSupportBot(config: Config, tickets: TicketService): Bot {
   bot.on("message", async (ctx) => {
     if (!isPrivate(ctx)) return;
     const userId = ctx.from.id.toString();
+    if (isStaff(userId, config.staffIds)) {
+      await rememberTelegramUsername(tickets, ctx.from);
+    }
     await ctx.reply(
       isStaff(userId, config.staffIds)
         ? "Use /help to see staff commands."

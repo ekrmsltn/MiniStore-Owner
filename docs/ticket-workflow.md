@@ -24,6 +24,8 @@ Requester-facing `/start`, `/help`, and message acknowledgements are intentional
 
 The state describes workflow, not Telegram online presence. Claiming is an atomic conditional update. Reply/resolve operations lock and recheck the current assignment; old buttons or stale commands cannot bypass those checks.
 
+Staff inboxes, ticket details, notifications, and activity show a known Telegram username as `@username` alongside the numeric ID. The display falls back to the ID if Telegram has not provided a username; requester-facing replies do not reveal staff usernames.
+
 ## Staff commands
 
 Commands are restricted to configured staff and private chats unless indicated otherwise. `/help` shows each staff member their available commands.
@@ -32,7 +34,7 @@ Commands are restricted to configured staff and private chats unless indicated o
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/inbox [page]`                               | Lists active tickets, 20 per page, with oldest work first and current assignment/status; inline buttons open or claim tickets and navigate pages.                                 |
 | `/open <id>`                                  | Shows the ticket, up to 20 recent messages with their message IDs, and up to 10 recent staff events, with eligible claim/resolve, message-reply, and inbox buttons.               |
-| `/claim <id>`                                 | Atomically claims an open unassigned ticket. Inline claim buttons use the same database operation and assignment checks.                                                          |
+| `/claim <id>`                                 | Atomically claims an open unassigned ticket. Claim buttons on tracked staff messages then show the claimer's username (or first name) and Telegram ID.                            |
 | `/handover <id> <staff_telegram_id>`          | Transfers an active ticket to another configured staff member. The current assignee or owner may do this; the new assignee is notified.                                           |
 | `/reply <id> <message>`                       | Queues a general requester-facing reply (maximum 3500 characters). Only the assigned staff member may send it.                                                                    |
 | `/replyto <ticket_id> <message_id> <message>` | Queues a reply linked in Telegram to that requester message; `/open` shows both IDs and each reply button displays the exact command. Only the assigned staff member may send it. |
@@ -40,6 +42,6 @@ Commands are restricted to configured staff and private chats unless indicated o
 | `/block <requester_telegram_id>`              | Owner-only; blocks future requester intake and writes a moderation audit event. Configured staff cannot be blocked.                                                               |
 | `/unblock <requester_telegram_id>`            | Owner-only; removes the active block and writes an audit event if the state changed.                                                                                              |
 
-Staff must first use `/start` with the bot so Telegram allows bot-initiated notifications. If a supporter cannot receive a notification, the outbox retains and retries it.
+Staff must first use `/start` with the bot so Telegram allows bot-initiated notifications. If a supporter cannot receive a notification, the outbox retains and retries it. Claim-button updates apply to tracked inbox, ticket-view, and notification messages; old messages from before this feature cannot be updated automatically.
 
 `/replyto` accepts only requester messages belonging to the specified ticket. For example, `/replyto 12 55 I can help with that.` replies to message `#55` in ticket `#12`. The bot stores the requester’s Telegram message ID and includes it with the queued reply; if the target is no longer available, Telegram may send the response without the reply link. Existing messages that predate this feature can still be answered with `/reply`.

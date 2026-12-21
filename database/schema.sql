@@ -1,5 +1,11 @@
 CREATE SCHEMA IF NOT EXISTS owner_support;
 
+CREATE TABLE IF NOT EXISTS owner_support.telegram_user_profiles (
+  telegram_id bigint PRIMARY KEY,
+  username text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS owner_support.tickets (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   requester_telegram_id bigint NOT NULL,
@@ -89,6 +95,29 @@ CREATE INDEX IF NOT EXISTS outbox_ready
   ON owner_support.outbox (available_at, id)
   WHERE delivered_at IS NULL AND dead_lettered_at IS NULL;
 
+CREATE TABLE IF NOT EXISTS owner_support.staff_notification_messages (
+  ticket_id bigint NOT NULL REFERENCES owner_support.tickets(id) ON DELETE CASCADE,
+  recipient_telegram_id bigint NOT NULL,
+  telegram_message_id bigint NOT NULL,
+  inline_keyboard jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (ticket_id, recipient_telegram_id, telegram_message_id)
+);
+
+ALTER TABLE owner_support.staff_notification_messages
+  ADD COLUMN IF NOT EXISTS inline_keyboard jsonb;
+
+UPDATE owner_support.staff_notification_messages
+SET inline_keyboard = '[]'::jsonb
+WHERE inline_keyboard IS NULL;
+
+ALTER TABLE owner_support.staff_notification_messages
+  ALTER COLUMN inline_keyboard SET NOT NULL;
+
+CREATE INDEX IF NOT EXISTS staff_notification_messages_chat_message
+  ON owner_support.staff_notification_messages
+    (recipient_telegram_id, telegram_message_id);
+
 CREATE TABLE IF NOT EXISTS owner_support.telegram_updates (
   update_id bigint PRIMARY KEY,
   update_data jsonb,
@@ -129,5 +158,5 @@ CREATE TABLE IF NOT EXISTS owner_support.schema_migrations (
 );
 
 INSERT INTO owner_support.schema_migrations (version)
-VALUES (1)
+VALUES (3)
 ON CONFLICT (version) DO NOTHING;

@@ -13,6 +13,137 @@ describe("ticket service input and inbox queries", () => {
       expect.stringContaining("LIMIT $1 OFFSET $2"),
       [50, 12],
     );
+    expect(query.mock.calls[0]?.[0]).toContain(
+      "telegram_user_profiles AS requester",
+    );
+    expect(query.mock.calls[0]?.[0]).toContain(
+      "telegram_user_profiles AS assignee",
+    );
+  });
+
+  it("stores current Telegram usernames and prunes old unreferenced profiles", async () => {
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ username: "casey" }] })
+      .mockResolvedValueOnce({ rowCount: 1, rows: [] });
+    const tickets = new TicketService({ query } as unknown as Pool);
+
+    await tickets.recordTelegramUsername("200", "@casey");
+    await expect(tickets.getTelegramUsername("200")).resolves.toBe("casey");
+    await expect(tickets.deleteExpiredTelegramUserProfiles(180)).resolves.toBe(
+      1,
+    );
+
+    expect(query).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining(
+        "INSERT INTO owner_support.telegram_user_profiles",
+      ),
+      ["200", "casey"],
+    );
+    expect(query.mock.calls[2]?.[0]).toContain("ticket.requester_telegram_id");
+    expect(query.mock.calls[2]?.[0]).toContain("event.actor_telegram_id");
+    await expect(tickets.deleteExpiredTelegramUserProfiles(0)).rejects.toThrow(
+      RangeError,
+    );
+  });
+
+  it("stores and lists Telegram references for staff notification messages", async () => {
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            recipient_telegram_id: "200",
+            telegram_message_id: "71",
+            inline_keyboard: [
+              [{ text: "Claim ticket", callback_data: "claim:9" }],
+            ],
+          },
+        ],
+      });
+    const tickets = new TicketService({ query } as unknown as Pool);
+
+    const inlineKeyboard = [
+      [{ text: "Claim ticket", callback_data: "claim:9" }],
+    ];
+    await tickets.recordStaffNotificationMessage(
+      "9",
+      "200",
+      "71",
+      inlineKeyboard,
+    );
+    await expect(tickets.getStaffNotificationMessages("9")).resolves.toEqual([
+      {
+        recipient_telegram_id: "200",
+        telegram_message_id: "71",
+        inline_keyboard: inlineKeyboard,
+      },
+    ]);
+
+    expect(query).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining(
+        "INSERT INTO owner_support.staff_notification_messages",
+      ),
+      ["9", "200", "71", JSON.stringify(inlineKeyboard)],
+    );
+    expect(query).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining("FROM owner_support.staff_notification_messages"),
+      ["9"],
+    );
+
+    const updatedKeyboard = [
+      [{ text: "✅ @casey (ID: 999)", callback_data: "claim:status:9" }],
+    ];
+    await tickets.updateStaffTicketButtonMarkup("200", "71", updatedKeyboard);
+    expect(query).toHaveBeenNthCalledWith(
+      3,
+      expect.stringContaining("SET inline_keyboard = $3::jsonb"),
+      ["200", "71", JSON.stringify(updatedKeyboard)],
+    );
+  });
+
+  it("replaces the tracked claim buttons for an edited staff message transactionally", async () => {
+    const clientQuery = vi.fn().mockResolvedValue({ rows: [] });
+    const pool = {
+      connect: vi.fn().mockResolvedValue({
+        query: clientQuery,
+        release: vi.fn(),
+      }),
+    } as unknown as Pool;
+    const tickets = new TicketService(pool);
+    const inlineKeyboard = [
+      [
+        { text: "Open #9", callback_data: "ticket:open:9:1" },
+        { text: "Claim", callback_data: "ticket:claim:9:1" },
+      ],
+    ];
+
+    await tickets.replaceStaffTicketButtons(
+      "200",
+      "71",
+      ["9", "10"],
+      inlineKeyboard,
+    );
+
+    expect(clientQuery).toHaveBeenNthCalledWith(1, "BEGIN");
+    expect(clientQuery).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining(
+        "DELETE FROM owner_support.staff_notification_messages",
+      ),
+      ["200", "71"],
+    );
+    expect(clientQuery).toHaveBeenNthCalledWith(
+      3,
+      expect.stringContaining("FROM unnest($3::bigint[]) AS ids(ticket_id)"),
+      ["200", "71", ["9", "10"], JSON.stringify(inlineKeyboard)],
+    );
+    expect(clientQuery).toHaveBeenNthCalledWith(4, "COMMIT");
   });
 
   it("rejects empty or oversized requester messages before opening a transaction", async () => {
@@ -222,6 +353,7 @@ describe("ticket service input and inbox queries", () => {
 
     await tickets.addRequesterMessage({
       requesterId: "100",
+      requesterUsername: "@customer",
       updateId: "500",
       telegramMessageId: "50",
       body: "I need help signing in.",
@@ -231,6 +363,23 @@ describe("ticket service input and inbox queries", () => {
     expect(
       query.mock.calls.some(([statement]) =>
         statement.includes("INSERT INTO owner_support.outbox"),
+      ),
+    ).toBe(true);
+    expect(
+      query.mock.calls.some(
+        ([statement, values]) =>
+          statement.includes(
+            "INSERT INTO owner_support.telegram_user_profiles",
+          ) && (values as string[]).includes("customer"),
+      ),
+    ).toBe(true);
+    expect(
+      query.mock.calls.some(
+        ([statement, values]) =>
+          statement.includes("INSERT INTO owner_support.outbox") &&
+          (values as string[]).some((value) =>
+            value.includes("Requester: @customer (ID: 100)"),
+          ),
       ),
     ).toBe(true);
     const messageInsert = query.mock.calls.find(([statement]) =>
@@ -573,7 +722,10 @@ describe("ticket service input and inbox queries", () => {
     const queries: string[] = [];
     const query = vi.fn(async (statement: string) => {
       queries.push(statement);
-      if (statement.includes("FROM owner_support.tickets WHERE id = $1")) {
+      if (
+        statement.includes("FROM owner_support.tickets AS ticket") &&
+        statement.includes("WHERE ticket.id = $1")
+      ) {
         return {
           rows: [
             {

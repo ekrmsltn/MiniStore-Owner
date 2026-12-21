@@ -56,10 +56,16 @@ export async function inTransaction<T>(
 async function assertRequiredSchema(pool: Pool): Promise<void> {
   await pool.query("SELECT id FROM owner_support.tickets LIMIT 0");
   await pool.query(
+    "SELECT telegram_id, username FROM owner_support.telegram_user_profiles LIMIT 0",
+  );
+  await pool.query(
     "SELECT requester_telegram_id FROM owner_support.blocked_requesters LIMIT 0",
   );
   await pool.query("SELECT id FROM owner_support.ticket_events LIMIT 0");
   await pool.query("SELECT id FROM owner_support.outbox LIMIT 0");
+  await pool.query(
+    "SELECT ticket_id, inline_keyboard FROM owner_support.staff_notification_messages LIMIT 0",
+  );
   await pool.query("SELECT dead_lettered_at FROM owner_support.outbox LIMIT 0");
   await pool.query(
     "SELECT update_id FROM owner_support.telegram_updates LIMIT 0",
@@ -134,7 +140,7 @@ export async function initializeSchema(
     const result = await client.query<{ version: number | string | null }>(
       "SELECT MAX(version) AS version FROM owner_support.schema_migrations",
     );
-    if (Number(result.rows[0]?.version) !== 1) {
+    if (Number(result.rows[0]?.version) !== 3) {
       throw new Error("Unsupported PostgreSQL schema version");
     }
     await client.query("COMMIT");

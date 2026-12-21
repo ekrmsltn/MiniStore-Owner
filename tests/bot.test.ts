@@ -69,7 +69,12 @@ describe("requester messages", () => {
         message_id: 5,
         date: 1,
         chat: { id: 123, type: "private", first_name: "Requester" },
-        from: { id: 123, is_bot: false, first_name: "Requester" },
+        from: {
+          id: 123,
+          is_bot: false,
+          first_name: "Requester",
+          username: "requester",
+        },
         text: "I need help with my account.",
       },
     } as Update;
@@ -77,6 +82,9 @@ describe("requester messages", () => {
     await bot.handleUpdate(update);
 
     expect(addRequesterMessage).toHaveBeenCalledOnce();
+    expect(addRequesterMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ requesterUsername: "requester" }),
+    );
     expect(replies).toEqual([
       "Hi! Send us a message and our support team will reply here. Please don't include passwords or payment details.",
       "Thanks! Your message is with our support team. We'll reply here.",
@@ -113,12 +121,18 @@ describe("role-specific start menus", () => {
     updateId: number,
     userId: number,
     data: string,
+    username?: string,
   ): Update {
     return {
       update_id: updateId,
       callback_query: {
         id: `callback-${updateId}`,
-        from: { id: userId, is_bot: false, first_name: "User" },
+        from: {
+          id: userId,
+          is_bot: false,
+          first_name: "User",
+          username,
+        },
         chat_instance: "private-chat",
         data,
         message: {
@@ -169,10 +183,12 @@ describe("role-specific start menus", () => {
   });
 
   it("shows staff inbox and commands buttons and routes both actions", async () => {
+    const recordTelegramUsername = vi.fn().mockResolvedValue(undefined);
     const listInbox = vi.fn().mockResolvedValue([
       {
         id: "12",
         requester_telegram_id: "123",
+        requester_username: "requester",
         status: "open",
         assignee_telegram_id: null,
         updated_at: new Date(),
@@ -180,6 +196,8 @@ describe("role-specific start menus", () => {
     ]);
     const bot = createSupportBot(config, {
       listInbox,
+      recordTelegramUsername,
+      replaceStaffTicketButtons: vi.fn().mockResolvedValue(undefined),
     } as unknown as TicketService);
     bot.botInfo = {
       id: 999,
@@ -217,8 +235,8 @@ describe("role-specific start menus", () => {
         entities: [{ offset: 0, length: 6, type: "bot_command" }],
       },
     } as Update);
-    await bot.handleUpdate(callbackUpdate(2, 999, "start:commands"));
-    await bot.handleUpdate(callbackUpdate(3, 999, "start:inbox"));
+    await bot.handleUpdate(callbackUpdate(2, 999, "start:commands", "casey"));
+    await bot.handleUpdate(callbackUpdate(3, 999, "start:inbox", "casey"));
 
     expect(
       (
@@ -238,6 +256,8 @@ describe("role-specific start menus", () => {
     );
     expect(listInbox).toHaveBeenCalledWith(20, 0);
     expect(sentPayloads[2]?.text).toContain("#12");
+    expect(sentPayloads[2]?.text).toContain("requester @requester (ID: 123)");
+    expect(recordTelegramUsername).toHaveBeenCalledWith("999", "casey");
     expect(
       (
         sentPayloads[2]?.reply_markup as {
@@ -282,6 +302,7 @@ describe("targeted staff replies", () => {
             id: "55",
             ticket_id: "12",
             sender_telegram_id: "123",
+            sender_username: "requester",
             sender_role: "requester",
             body: "I need help with this order.",
             telegram_message_id: "8",
@@ -290,6 +311,7 @@ describe("targeted staff replies", () => {
         ],
         events: [],
       }),
+      replaceStaffTicketButtons: vi.fn().mockResolvedValue(undefined),
       reply,
     } as unknown as TicketService);
     bot.botInfo = {
@@ -342,7 +364,7 @@ describe("targeted staff replies", () => {
     );
 
     expect(messages[0]).toContain(
-      "Message #55 — Requester: I need help with this order.",
+      "Message #55 — Requester: @requester (ID: 123) — I need help with this order.",
     );
     expect(
       (
@@ -389,6 +411,7 @@ describe("targeted staff replies", () => {
           id: "55",
           ticket_id: "12",
           sender_telegram_id: "123",
+          sender_username: "requester",
           sender_role: "requester",
           body: "I need help with this order.",
           telegram_message_id: "8",
@@ -399,6 +422,7 @@ describe("targeted staff replies", () => {
     });
     const bot = createSupportBot(config, {
       getTicket,
+      replaceStaffTicketButtons: vi.fn().mockResolvedValue(undefined),
     } as unknown as TicketService);
     bot.botInfo = {
       id: 999,
@@ -450,6 +474,7 @@ describe("targeted staff replies", () => {
     expect(getTicket).toHaveBeenCalledWith("12");
     expect(sentTexts[0]).toContain("Ticket ID: #12");
     expect(sentTexts[0]).toContain("Message ID: #55");
+    expect(sentTexts[0]).toContain("Requester: @requester (ID: 123)");
     expect(sentTexts[0]).toContain("I need help with this order.");
     expect(sentTexts[0]).toContain("/replyto 12 55 Your reply here");
 
@@ -480,8 +505,10 @@ describe("visual ticket controls", () => {
     ticket: {
       id: "12",
       requester_telegram_id: "123",
+      requester_username: "requester",
       status: "claimed" as const,
       assignee_telegram_id: "999",
+      assignee_username: "casey",
       created_at: new Date(),
       updated_at: new Date(),
     },
@@ -500,6 +527,7 @@ describe("visual ticket controls", () => {
           updated_at: new Date(),
         },
       ]),
+      replaceStaffTicketButtons: vi.fn().mockResolvedValue(undefined),
     } as unknown as TicketService);
     bot.botInfo = {
       id: 999,
@@ -550,6 +578,7 @@ describe("visual ticket controls", () => {
     const getTicket = vi.fn().mockResolvedValue(ticketDetails);
     const bot = createSupportBot(config, {
       getTicket,
+      replaceStaffTicketButtons: vi.fn().mockResolvedValue(undefined),
     } as unknown as TicketService);
     bot.botInfo = {
       id: 999,
@@ -598,6 +627,8 @@ describe("visual ticket controls", () => {
     expect(editedPayload?.text).toContain(
       "Ticket #12 — being handled by a supporter",
     );
+    expect(editedPayload?.text).toContain("Requester: @requester (ID: 123)");
+    expect(editedPayload?.text).toContain("Assignee: @casey (ID: 999)");
     const markup = editedPayload?.reply_markup as {
       inline_keyboard: { text: string; callback_data: string }[][];
     };
@@ -619,7 +650,9 @@ describe("visual ticket controls", () => {
     const claim = vi.fn().mockResolvedValue({ result: "claimed" });
     const bot = createSupportBot(config, {
       claim,
+      getStaffNotificationMessages: vi.fn().mockResolvedValue([]),
       getTicket,
+      replaceStaffTicketButtons: vi.fn().mockResolvedValue(undefined),
       resolve,
     } as unknown as TicketService);
     bot.botInfo = {
@@ -679,5 +712,181 @@ describe("visual ticket controls", () => {
     expect(markup.inline_keyboard).toEqual([
       [{ text: "← Back to inbox", callback_data: "ticket:inbox:1" }],
     ]);
+  });
+
+  it("updates every staff notification button with the claimer username and ID", async () => {
+    const claim = vi.fn().mockResolvedValue({ result: "claimed" });
+    const notificationMessages = [
+      {
+        recipient_telegram_id: "999",
+        telegram_message_id: "101",
+        inline_keyboard: [
+          [{ text: "Claim ticket", callback_data: "claim:12" }],
+        ],
+      },
+      {
+        recipient_telegram_id: "998",
+        telegram_message_id: "202",
+        inline_keyboard: [
+          [
+            { text: "Open #12", callback_data: "ticket:open:12:1" },
+            { text: "Claim", callback_data: "ticket:claim:12:1" },
+          ],
+          [{ text: "Open #13", callback_data: "ticket:open:13:1" }],
+        ],
+      },
+    ];
+    const getStaffNotificationMessages = vi
+      .fn()
+      .mockResolvedValue(notificationMessages);
+    const bot = createSupportBot(config, {
+      claim,
+      getStaffNotificationMessages,
+      updateStaffTicketButtonMarkup: vi.fn(),
+    } as unknown as TicketService);
+    bot.botInfo = {
+      id: 999,
+      is_bot: true,
+      first_name: "Support",
+      username: "support_bot",
+    } as Bot["botInfo"];
+    const editedMarkups: Record<string, unknown>[] = [];
+    bot.api.config.use(async (previous, method, payload, signal) => {
+      if (method === "answerCallbackQuery") {
+        return { ok: true, result: true } as never;
+      }
+      if (method === "editMessageReplyMarkup") {
+        editedMarkups.push(payload as Record<string, unknown>);
+        return { ok: true, result: true } as never;
+      }
+      if (method === "sendMessage") {
+        return {
+          ok: true,
+          result: {
+            message_id: 303,
+            date: 1,
+            chat: { id: 999, type: "private", first_name: "Staff" },
+          },
+        } as never;
+      }
+      return previous(method, payload, signal);
+    });
+
+    await bot.handleUpdate({
+      update_id: 5,
+      callback_query: {
+        id: "claim-callback",
+        from: {
+          id: 999,
+          is_bot: false,
+          first_name: "Casey",
+          username: "casey",
+        },
+        chat_instance: "private-chat",
+        data: "claim:12",
+        message: {
+          message_id: 101,
+          date: 1,
+          chat: { id: 999, type: "private", first_name: "Casey" },
+          from: { id: 999, is_bot: true, first_name: "Support" },
+          text: "New ticket",
+        },
+      },
+    } as Update);
+
+    expect(getStaffNotificationMessages).toHaveBeenCalledWith("12");
+    expect(editedMarkups).toHaveLength(2);
+    expect(editedMarkups[0]?.chat_id).toBe("999");
+    expect(editedMarkups[0]?.message_id).toBe(101);
+    expect(
+      (
+        editedMarkups[0]?.reply_markup as {
+          inline_keyboard: { text: string; callback_data: string }[][];
+        }
+      ).inline_keyboard,
+    ).toEqual([
+      [{ text: "✅ @casey (ID: 999)", callback_data: "claim:status:12" }],
+    ]);
+    expect(editedMarkups[1]?.chat_id).toBe("998");
+    expect(editedMarkups[1]?.message_id).toBe(202);
+    expect(
+      (
+        editedMarkups[1]?.reply_markup as {
+          inline_keyboard: { text: string; callback_data: string }[][];
+        }
+      ).inline_keyboard,
+    ).toEqual([
+      [
+        { text: "Open #12", callback_data: "ticket:open:12:1" },
+        { text: "✅ @casey (ID: 999)", callback_data: "claim:status:12" },
+      ],
+      [{ text: "Open #13", callback_data: "ticket:open:13:1" }],
+    ]);
+  });
+
+  it("updates staff notification buttons when a ticket is claimed by command", async () => {
+    const getStaffNotificationMessages = vi.fn().mockResolvedValue([
+      {
+        recipient_telegram_id: "998",
+        telegram_message_id: "202",
+        inline_keyboard: [
+          [{ text: "Claim ticket", callback_data: "claim:12" }],
+        ],
+      },
+    ]);
+    const bot = createSupportBot(config, {
+      claim: vi.fn().mockResolvedValue({ result: "claimed" }),
+      getStaffNotificationMessages,
+      updateStaffTicketButtonMarkup: vi.fn(),
+    } as unknown as TicketService);
+    bot.botInfo = {
+      id: 999,
+      is_bot: true,
+      first_name: "Support",
+      username: "support_bot",
+    } as Bot["botInfo"];
+    const edits: Record<string, unknown>[] = [];
+    bot.api.config.use(async (previous, method, payload, signal) => {
+      if (method === "editMessageReplyMarkup") {
+        edits.push(payload as Record<string, unknown>);
+        return { ok: true, result: true } as never;
+      }
+      if (method === "sendMessage") {
+        return {
+          ok: true,
+          result: {
+            message_id: 303,
+            date: 1,
+            chat: { id: 999, type: "private", first_name: "Casey" },
+          },
+        } as never;
+      }
+      return previous(method, payload, signal);
+    });
+
+    await bot.handleUpdate({
+      update_id: 6,
+      message: {
+        message_id: 80,
+        date: 1,
+        chat: { id: 999, type: "private", first_name: "Casey" },
+        from: {
+          id: 999,
+          is_bot: false,
+          first_name: "Casey",
+          username: "casey",
+        },
+        text: "/claim 12",
+        entities: [{ offset: 0, length: 6, type: "bot_command" }],
+      },
+    } as Update);
+
+    expect(getStaffNotificationMessages).toHaveBeenCalledWith("12");
+    expect(edits).toHaveLength(1);
+    expect(edits[0]?.reply_markup).toMatchObject({
+      inline_keyboard: [
+        [{ text: "✅ @casey (ID: 999)", callback_data: "claim:status:12" }],
+      ],
+    });
   });
 });

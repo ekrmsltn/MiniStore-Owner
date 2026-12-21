@@ -23,7 +23,13 @@ describe("runtime database checks", () => {
     );
     expect(query).not.toHaveBeenCalledWith(expect.stringContaining("pg_roles"));
     expect(query).toHaveBeenCalledWith(
+      "SELECT telegram_id, username FROM owner_support.telegram_user_profiles LIMIT 0",
+    );
+    expect(query).toHaveBeenCalledWith(
       "SELECT dead_lettered_at FROM owner_support.outbox LIMIT 0",
+    );
+    expect(query).toHaveBeenCalledWith(
+      "SELECT ticket_id, inline_keyboard FROM owner_support.staff_notification_messages LIMIT 0",
     );
     expect(query).toHaveBeenCalledWith(
       "SELECT dead_lettered_at FROM owner_support.telegram_updates LIMIT 0",
@@ -75,7 +81,7 @@ describe("runtime database checks", () => {
     const clientQuery = vi.fn(async (statement: string) => {
       statements.push(statement);
       if (statement.includes("MAX(version)")) {
-        return { rows: [{ version: 1 }] };
+        return { rows: [{ version: 3 }] };
       }
       return { rows: [] };
     });
@@ -112,7 +118,7 @@ describe("runtime database checks", () => {
     const clientQuery = vi.fn(async (statement: string) => {
       statements.push(statement);
       if (statement.includes("MAX(version)")) {
-        return { rows: [{ version: 2 }] };
+        return { rows: [{ version: 4 }] };
       }
       return { rows: [] };
     });
