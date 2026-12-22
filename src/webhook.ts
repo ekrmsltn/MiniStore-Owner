@@ -8,6 +8,7 @@ import {
 import type { Bot } from "grammy";
 import type { Update } from "grammy/types";
 import type { Config } from "./config.js";
+import logger from "./logger.js";
 
 const MAX_UPDATE_BYTES = 1_048_576;
 const MAX_CONCURRENT_UPDATES = 16;
@@ -153,9 +154,10 @@ async function handleRequest(
     const tooLarge = errorCode === "payload_too_large";
     respond(response, tooLarge ? 413 : 500, '{"error":"update_failed"}');
     if (!tooLarge && errorCode !== "invalid_update") {
-      console.error("Webhook update failed; Telegram may retry it", {
-        errorName: error instanceof Error ? error.name : "UnknownError",
-      });
+      logger.error(
+        { errorName: error instanceof Error ? error.name : "UnknownError" },
+        "Webhook update failed; Telegram may retry it",
+      );
     }
   } finally {
     activeUpdates.count -= 1;
@@ -175,6 +177,17 @@ export async function startWebhookServer(
   const activeUpdates = { count: 0 };
   const updateQueue = new UpdateProcessingQueue();
   const server = createServer({ maxHeaderSize: 8_192 }, (request, response) => {
+    const requestStartedAt = performance.now();
+    response.once("finish", () => {
+      logger.info(
+        {
+          req: { method: request.method },
+          res: { statusCode: response.statusCode },
+          responseTime: Math.round(performance.now() - requestStartedAt),
+        },
+        "request completed",
+      );
+    });
     void handleRequest(
       request,
       response,
@@ -183,7 +196,8 @@ export async function startWebhookServer(
       readinessCheck,
       activeUpdates,
       updateQueue,
-    ).catch(() => {
+    ).catch((error: unknown) => {
+      logger.error({ err: error }, "Unhandled webhook request error");
       if (!response.headersSent)
         respond(response, 500, '{"error":"internal_error"}');
     });

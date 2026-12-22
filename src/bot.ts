@@ -1,5 +1,6 @@
 import { Bot, InlineKeyboard, type Context } from "grammy";
 import type { Config } from "./config.js";
+import logger from "./logger.js";
 import {
   formatTicketStatus,
   isStaff,
@@ -86,9 +87,10 @@ async function rememberTelegramUsername(
   try {
     await tickets.recordTelegramUsername(user.id.toString(), user.username);
   } catch (error) {
-    console.error("Telegram username could not be saved", {
-      errorName: error instanceof Error ? error.name : "UnknownError",
-    });
+    logger.error(
+      { errorName: error instanceof Error ? error.name : "UnknownError" },
+      "Telegram username could not be saved",
+    );
   }
 }
 
@@ -105,9 +107,10 @@ async function getTelegramIdentity(
       await tickets.getTelegramUsername(telegramId),
     );
   } catch (error) {
-    console.error("Telegram username could not be loaded", {
-      errorName: error instanceof Error ? error.name : "UnknownError",
-    });
+    logger.error(
+      { errorName: error instanceof Error ? error.name : "UnknownError" },
+      "Telegram username could not be loaded",
+    );
     return formatTelegramIdentity(telegramId, null);
   }
 }
@@ -176,9 +179,10 @@ async function replaceTrackedTicketButtons(
       keyboard.inline_keyboard,
     );
   } catch (error) {
-    console.error("Staff ticket buttons could not be tracked", {
-      errorName: error instanceof Error ? error.name : "UnknownError",
-    });
+    logger.error(
+      { errorName: error instanceof Error ? error.name : "UnknownError" },
+      "Staff ticket buttons could not be tracked",
+    );
   }
 }
 
@@ -318,26 +322,23 @@ async function updateClaimNotificationButtons(
         );
       }),
     );
-    const failures = updates.flatMap((update) =>
-      update.status === "rejected"
-        ? [
-            update.reason instanceof Error
-              ? update.reason.message.slice(0, 200)
-              : "Unknown error",
-          ]
-        : [],
-    );
-    if (failures.length > 0) {
-      console.error("Some claimed ticket notifications could not be updated", {
-        ticketId,
-        failures,
-      });
+    const failureCount = updates.filter(
+      (update) => update.status === "rejected",
+    ).length;
+    if (failureCount > 0) {
+      logger.error(
+        { ticketId, failureCount },
+        "Some claimed ticket notifications could not be updated",
+      );
     }
   } catch (error) {
-    console.error("Claim notification buttons could not be updated", {
-      ticketId,
-      errorName: error instanceof Error ? error.name : "UnknownError",
-    });
+    logger.error(
+      {
+        ticketId,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      },
+      "Claim notification buttons could not be updated",
+    );
   }
 }
 

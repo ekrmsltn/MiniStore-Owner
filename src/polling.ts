@@ -1,6 +1,7 @@
 import type { Bot } from "grammy";
 import type { Update } from "grammy/types";
 import { retryDelayMs as calculateRetryDelayMs } from "./domain.js";
+import logger from "./logger.js";
 import type { InboundUpdateJob } from "./update-queue.js";
 
 export interface PollingUpdateQueue {
@@ -51,9 +52,10 @@ export async function runLongPolling(
       });
     } catch (error) {
       if (signal.aborted) return;
-      console.error("Telegram polling failed; retrying", {
-        errorName: errorName(error),
-      });
+      logger.error(
+        { errorName: errorName(error) },
+        "Telegram polling failed; retrying",
+      );
       await delay(retryDelayMs, signal);
       continue;
     }
@@ -64,11 +66,9 @@ export async function runLongPolling(
         nextOffset = Math.max(...updates.map((update) => update.update_id)) + 1;
       } catch (error) {
         if (signal.aborted) return;
-        console.error(
+        logger.error(
+          { errorName: errorName(error) },
           "Telegram updates could not be durably queued; retrying",
-          {
-            errorName: errorName(error),
-          },
         );
         await delay(retryDelayMs, signal);
         continue;
@@ -91,26 +91,33 @@ export async function runLongPolling(
               calculateRetryDelayMs(job.attempts),
             );
           } catch (retryError) {
-            console.error("Failed Telegram update could not be rescheduled", {
-              updateId: job.updateId,
-              errorName: errorName(retryError),
-            });
+            logger.error(
+              {
+                updateId: job.updateId,
+                errorName: errorName(retryError),
+              },
+              "Failed Telegram update could not be rescheduled",
+            );
             await delay(retryDelayMs, signal);
             break;
           }
-          console.error("Telegram update failed; it was isolated for retry", {
-            updateId: job.updateId,
-            attempts: job.attempts,
-            errorName: errorCode,
-            alert: job.attempts >= 5,
-          });
+          logger.error(
+            {
+              updateId: job.updateId,
+              attempts: job.attempts,
+              errorName: errorCode,
+              alert: job.attempts >= 5,
+            },
+            "Telegram update failed; it was isolated for retry",
+          );
         }
       }
     } catch (error) {
       if (signal.aborted) return;
-      console.error("Telegram update queue failed", {
-        errorName: errorName(error),
-      });
+      logger.error(
+        { errorName: errorName(error) },
+        "Telegram update queue failed",
+      );
       await delay(retryDelayMs, signal);
     }
   }

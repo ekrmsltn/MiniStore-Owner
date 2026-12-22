@@ -1,5 +1,6 @@
 import { InlineKeyboard, type Bot } from "grammy";
 import { retryDelayMs } from "./domain.js";
+import logger from "./logger.js";
 import type { TicketService } from "./tickets.js";
 
 function safeErrorCode(error: unknown): string {
@@ -35,9 +36,10 @@ export async function runOutbox(
     try {
       item = await tickets.claimOutboxItem();
     } catch (error) {
-      console.error("Outbox polling failed", {
-        errorCode: safeErrorCode(error),
-      });
+      logger.error(
+        { errorCode: safeErrorCode(error) },
+        "Outbox polling failed",
+      );
       await wait(5_000, signal);
       continue;
     }
@@ -91,17 +93,20 @@ export async function runOutbox(
       try {
         await tickets.retryOutbox(item, errorCode, retryDelayMs(item.attempts));
       } catch (retryError) {
-        console.error("Outbox retry could not be recorded", {
-          outboxId: item.id,
-          errorCode: safeErrorCode(retryError),
-        });
+        logger.error(
+          { outboxId: item.id, errorCode: safeErrorCode(retryError) },
+          "Outbox retry could not be recorded",
+        );
       }
-      console.error("Outbox delivery failed; it will be retried", {
-        outboxId: item.id,
-        ticketId: item.ticket_id,
-        attempt: item.attempts,
-        errorCode,
-      });
+      logger.error(
+        {
+          outboxId: item.id,
+          ticketId: item.ticket_id,
+          attempt: item.attempts,
+          errorCode,
+        },
+        "Outbox delivery failed; it will be retried",
+      );
     }
   }
 }

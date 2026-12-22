@@ -1,13 +1,14 @@
 import type { TicketService } from "../src/tickets.js";
 import type { InboundUpdateQueue } from "../src/update-queue.js";
+import logger from "../src/logger.js";
 import { runTicketRetentionWorker } from "../src/retention-worker.js";
 import { describe, expect, it, vi } from "vitest";
 
 describe("ticket retention worker", () => {
   it("logs a dead-letter alert before later cleanup can fail", async () => {
     const controller = new AbortController();
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const error = vi.spyOn(logger, "error").mockImplementation(() => {});
     const inboundUpdates = {
       expireOldUpdates: vi
         .fn()
@@ -28,12 +29,12 @@ describe("ticket retention worker", () => {
     );
 
     expect(warn).toHaveBeenCalledWith(
-      "Expired queued support content was discarded",
       {
         deadLetteredUpdates: 2,
         deadLetteredOutboxItems: 0,
         alert: true,
       },
+      "Expired queued support content was discarded",
     );
     expect(error).toHaveBeenCalledOnce();
     warn.mockRestore();
@@ -42,7 +43,7 @@ describe("ticket retention worker", () => {
 
   it("prunes expired unreferenced usernames using ticket retention", async () => {
     const controller = new AbortController();
-    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const info = vi.spyOn(logger, "info").mockImplementation(() => {});
     const inboundUpdates = {
       expireOldUpdates: vi
         .fn()
@@ -67,12 +68,15 @@ describe("ticket retention worker", () => {
     );
 
     expect(deleteExpiredTelegramUserProfiles).toHaveBeenCalledWith(180);
-    expect(info).toHaveBeenCalledWith("Expired support data was removed", {
-      deleted: 0,
-      deletedModerationEvents: 0,
-      deletedTelegramUserProfiles: 2,
-      retentionDays: 180,
-    });
+    expect(info).toHaveBeenCalledWith(
+      {
+        deleted: 0,
+        deletedModerationEvents: 0,
+        deletedTelegramUserProfiles: 2,
+        retentionDays: 180,
+      },
+      "Expired support data was removed",
+    );
     info.mockRestore();
   });
 });

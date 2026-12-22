@@ -1,5 +1,6 @@
 import type { TicketService } from "./tickets.js";
 import type { InboundUpdateQueue } from "./update-queue.js";
+import logger from "./logger.js";
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -32,19 +33,25 @@ export async function runTicketRetentionWorker(
     try {
       const expiredUpdates = await inboundUpdates.expireOldUpdates();
       if (expiredUpdates.deadLettered > 0) {
-        console.warn("Expired queued support content was discarded", {
-          deadLetteredUpdates: expiredUpdates.deadLettered,
-          deadLetteredOutboxItems: 0,
-          alert: true,
-        });
+        logger.warn(
+          {
+            deadLetteredUpdates: expiredUpdates.deadLettered,
+            deadLetteredOutboxItems: 0,
+            alert: true,
+          },
+          "Expired queued support content was discarded",
+        );
       }
       const expiredOutboxItems = await tickets.expireOldOutboxItems();
       if (expiredOutboxItems > 0) {
-        console.warn("Expired queued support content was discarded", {
-          deadLetteredUpdates: 0,
-          deadLetteredOutboxItems: expiredOutboxItems,
-          alert: true,
-        });
+        logger.warn(
+          {
+            deadLetteredUpdates: 0,
+            deadLetteredOutboxItems: expiredOutboxItems,
+            alert: true,
+          },
+          "Expired queued support content was discarded",
+        );
       }
       const deleted = await tickets.deleteExpiredResolvedTickets(retentionDays);
       const deletedModerationEvents =
@@ -56,17 +63,21 @@ export async function runTicketRetentionWorker(
         deletedModerationEvents > 0 ||
         deletedTelegramUserProfiles > 0
       ) {
-        console.info("Expired support data was removed", {
-          deleted,
-          deletedModerationEvents,
-          deletedTelegramUserProfiles,
-          retentionDays,
-        });
+        logger.info(
+          {
+            deleted,
+            deletedModerationEvents,
+            deletedTelegramUserProfiles,
+            retentionDays,
+          },
+          "Expired support data was removed",
+        );
       }
     } catch (error) {
-      console.error("Ticket-retention cleanup failed", {
-        errorName: errorName(error),
-      });
+      logger.error(
+        { errorName: errorName(error) },
+        "Ticket-retention cleanup failed",
+      );
       await wait(5 * 60 * 1000, signal);
       continue;
     }

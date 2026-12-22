@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createSupportBot } from "./bot.js";
 import { loadConfig } from "./config.js";
 import { createPool, initializeSchema } from "./db.js";
+import logger from "./logger.js";
 import { runOutbox } from "./outbox.js";
 import { runLongPolling } from "./polling.js";
 import { runTicketRetentionWorker } from "./retention-worker.js";
@@ -39,10 +40,12 @@ async function main(): Promise<void> {
       "utf8",
     );
     await initializeSchema(pool, schema);
+    logger.info("Support database schema is ready");
     const tickets = new TicketService(pool);
     const inboundUpdates = new InboundUpdateQueue(pool);
     bot = createSupportBot(config, tickets);
     await bot.init();
+    logger.info("Telegram bot initialized");
     outboxAbort = new AbortController();
     outboxTask = trackWorker(
       runOutbox(bot, tickets, outboxAbort.signal),
@@ -72,36 +75,43 @@ async function main(): Promise<void> {
           return false;
         }
       });
-      console.info("Support bot started in webhook mode.");
+      logger.info({ mode: "webhook" }, "Support bot started");
     } else {
       await bot.api.deleteWebhook({ drop_pending_updates: false });
       pollingTask = runLongPolling(bot, inboundUpdates, outboxAbort.signal);
       void pollingTask.catch((error: unknown) => {
-        console.error("Telegram polling stopped unexpectedly", {
-          errorName: error instanceof Error ? error.name : "UnknownError",
-        });
+        logger.error(
+          {
+            errorName: error instanceof Error ? error.name : "UnknownError",
+            err: error,
+          },
+          "Telegram polling stopped unexpectedly",
+        );
         process.exitCode = 1;
       });
-      console.info("Support bot started in long-polling mode.");
+      logger.info({ mode: "polling" }, "Support bot started");
     }
 
     const shutdown = (signal: string): void => {
       if (shuttingDown) return;
       shuttingDown = true;
-      console.info("Stopping support bot.", { signal });
+      logger.info({ signal }, "Stopping support bot");
       outboxAbort?.abort();
       void (async () => {
         if (webhookServer) {
           await new Promise<void>((resolve) => {
             webhookServer?.close((error) => {
-              if (error) console.error("Webhook server shutdown failed");
+              if (error) {
+                logger.error({ err: error }, "Webhook server shutdown failed");
+              }
               resolve();
             });
           });
         }
         await Promise.all([outboxTask, retentionTask, pollingTask]);
         await pool.end();
-      })().catch(() => {
+      })().catch((error: unknown) => {
+        logger.error({ err: error }, "Support bot shutdown failed");
         process.exitCode = 1;
       });
     };
@@ -121,9 +131,12 @@ async function main(): Promise<void> {
 }
 
 void main().catch((error: unknown) => {
-  console.error("Support bot failed to start", {
-    errorName: error instanceof Error ? error.name : "UnknownError",
-    message: error instanceof Error ? error.message : "Unknown startup error",
-  });
+  logger.fatal(
+    {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+      err: error,
+    },
+    "Support bot failed to start",
+  );
   process.exitCode = 1;
 });

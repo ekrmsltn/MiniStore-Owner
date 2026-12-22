@@ -14,7 +14,9 @@
   },
   "dependencies": {
     "grammy": "^1.27.0",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "pino": "^9.14.0",
+    "pino-pretty": "^13.2.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
