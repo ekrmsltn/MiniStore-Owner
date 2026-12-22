@@ -9,7 +9,7 @@ MiniStore-Owner is an independent grammY/TypeScript process. PostgreSQL in the `
 - `src/bot.ts` handles Telegram updates and validates command access before calling the ticket service.
 - `src/tickets.ts` performs the domain operations and groups related writes in database transactions.
 - `src/outbox.ts` delivers messages that were committed to the database before Telegram calls are attempted.
-- `src/retention-worker.ts` removes eligible expired records on a daily cycle.
+- `src/retention-worker.ts` removes eligible expired records on an hourly cycle.
 - `src/polling.ts` with `src/update-queue.ts` is used when `WEBHOOK_URL` is empty.
 - `src/webhook.ts` is used when `WEBHOOK_URL` is set.
 
